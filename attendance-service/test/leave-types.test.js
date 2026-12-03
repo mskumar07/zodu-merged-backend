@@ -92,7 +92,8 @@ describe('validation', () => {
   test('defaults: paid, no carry forward, no encashment, all employees, active', async () => {
     await post(NEW);
     expect(service.create).toHaveBeenCalledWith(expect.objectContaining({
-      is_paid: true, carry_forward: false, carry_forward_max_days: 0, encashment: false,
+      is_paid: true, carry_forward: false, carry_forward_max_days: 0, carry_forward_option: 'COUNT',
+      encashment: false, encashment_option: 'COUNT', encashment_max_days: 0,
       applicable_to: 'ALL', department_ids: [], is_active: true,
     }));
   });

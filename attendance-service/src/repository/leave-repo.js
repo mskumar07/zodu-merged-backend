@@ -9,15 +9,11 @@ const { ensureDefaults } = require('./leave-type-repo');
 // Leave queries. Every list is scoped by (zodu_id, branch_id) first, which is what the indexes lead
 // with; dates, times and the period text are formatted here, by the database, so the screens only show them.
 
-// Sunday is the weekly off. A leave counts the days in its range that are neither a Sunday nor a holiday.
-const WORKING_DAYS = (from, to, zodu, branch) => `(
+// A leave counts every day in its range: Sundays and holidays inside it are counted too. The employee is
+// told about holidays in the range before applying (see previewDays) and confirms them.
+const LEAVE_DAYS = (from, to) => `(
   SELECT COUNT(*)
   FROM generate_series(${from}::date::timestamp, ${to}::date::timestamp, interval '1 day') AS d(day)
-  WHERE EXTRACT(DOW FROM d.day) <> 0
-    AND NOT EXISTS (
-      SELECT 1 FROM tbl_holidays h
-      WHERE h.zodu_id = ${zodu} AND h.branch_id = ${branch} AND h.holiday_date = d.day::date
-    )
 )`;
 
 // "22 Dec – 23 Dec 2026", or "04 Dec 2026" for one day.
@@ -25,7 +21,8 @@ const PERIOD = `CASE WHEN lr.from_date = lr.to_date
   THEN TO_CHAR(lr.from_date, 'DD Mon YYYY')
   ELSE TO_CHAR(lr.from_date, 'DD Mon') || ' – ' || TO_CHAR(lr.to_date, 'DD Mon YYYY') END`;
 
-// One request, ready to show.
+// One request, ready to show. `attachment` is the optional file as a file ref: the response middleware
+// (utils/file-client) swaps it for { file_id, url } with one batched file-service call per response.
 const REQUEST_COLUMNS = `
   lr.leave_request_id,
   lt.code AS leave_type_code, lt.name AS leave_type_name,
@@ -35,7 +32,10 @@ const REQUEST_COLUMNS = `
   lr.days::float8 AS days,
   lr.status, lr.reason, lr.decision_note,
   TO_CHAR(lr.applied_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY, HH12:MI AM') AS applied_on,
-  (lr.status = 'Pending') AS can_cancel`;
+  (lr.status = 'Pending') AS can_cancel,
+  CASE WHEN lr.attachment_file_id IS NOT NULL
+       THEN jsonb_build_object('file_id', lr.attachment_file_id, 'file_ctx', lr.zodu_id || '/' || lr.branch_id, 'url_key', 'url')
+  END AS attachment`;
 
 const EMPLOYEE_COLUMNS = `e.employee_id, e.employee_code, e.name AS employee_name`;
 
@@ -111,10 +111,15 @@ exports.listMyLeaves = async ({ employee_id, year, limit, offset }) => {
   return rows;
 };
 
-/** How many days a range would count, and whether it runs into the employee's own live leave. */
+/** How many days a range would count, the branch's holidays inside it, and whether it runs into the employee's own live leave. */
 exports.previewDays = async ({ zodu_id, branch_id, employee_id, from_date, to_date }) => {
   const { rows } = await db.query(
-    `SELECT ${WORKING_DAYS('$4', '$5', '$1', '$2')}::float8 AS days,
+    `SELECT ${LEAVE_DAYS('$4', '$5')}::float8 AS days,
+            COALESCE((
+              SELECT json_agg(json_build_object('date', TO_CHAR(h.holiday_date, 'YYYY-MM-DD'), 'name', h.name) ORDER BY h.holiday_date)
+              FROM tbl_holidays h
+              WHERE h.zodu_id = $1 AND h.branch_id = $2 AND h.holiday_date BETWEEN $4::date AND $5::date
+            ), '[]'::json) AS holidays,
             EXISTS (
               SELECT 1 FROM tbl_leave_requests lr
               WHERE lr.employee_id = $3 AND lr.status IN ('Pending', 'Approved')
@@ -130,13 +135,13 @@ exports.previewDays = async ({ zodu_id, branch_id, employee_id, from_date, to_da
  * employee or type outside this branch saves nothing and the result is null. The day count is worked
  * out in the same statement. Overlapping live leave raises 23P01, no working day raises 23514.
  */
-exports.insertRequest = async ({ zodu_id, branch_id, employee_id, leave_type_id, from_date, to_date, reason }) => {
+exports.insertRequest = async ({ zodu_id, branch_id, employee_id, leave_type_id, from_date, to_date, reason, leave_request_id = null, attachment_file_id = null }) => {
   const roster = await rosterJson({ zodu_id, branch_id });
   const { rows } = await db.query(
     `WITH ${EMPLOYEES_CTE(8)}, ins AS (
-       INSERT INTO tbl_leave_requests (zodu_id, branch_id, employee_id, leave_type_id, from_date, to_date, days, reason)
-       SELECT e.zodu_id, e.branch_id, e.employee_id, lt.leave_type_id, $5::date, $6::date,
-              ${WORKING_DAYS('$5', '$6', '$1', '$2')}, $7
+       INSERT INTO tbl_leave_requests (leave_request_id, zodu_id, branch_id, employee_id, leave_type_id, from_date, to_date, days, reason, attachment_file_id)
+       SELECT COALESCE($9::uuid, gen_random_uuid()), e.zodu_id, e.branch_id, e.employee_id, lt.leave_type_id, $5::date, $6::date,
+              ${LEAVE_DAYS('$5', '$6')}, $7, $10::varchar
        FROM tbl_employees e
        JOIN tbl_leave_types lt
          ON lt.leave_type_id = $4 AND lt.zodu_id = e.zodu_id AND lt.branch_id = e.branch_id AND lt.is_active
@@ -145,7 +150,7 @@ exports.insertRequest = async ({ zodu_id, branch_id, employee_id, leave_type_id,
      )
      SELECT ${REQUEST_COLUMNS}
      FROM ins lr JOIN tbl_leave_types lt ON lt.leave_type_id = lr.leave_type_id`,
-    [zodu_id, branch_id, employee_id, leave_type_id, from_date, to_date, reason, roster]
+    [zodu_id, branch_id, employee_id, leave_type_id, from_date, to_date, reason, roster, leave_request_id, attachment_file_id]
   );
   return rows[0] || null;
 };
@@ -253,8 +258,8 @@ exports.decide = async (client, d) => {
 };
 
 /**
- * Write the approved leaves into attendance: one 'On Leave' row per working day (no Sundays, no
- * holidays). A day the employee already worked (Present) stays Present; any other existing mark for
+ * Write the approved leaves into attendance: one 'On Leave' row per day in the range (Sundays and
+ * holidays included, as they are counted). A day the employee already worked (Present) stays Present; any other existing mark for
  * that day is replaced. The row remembers its leave (leave_request_id) so a cancel can undo exactly it.
  */
 exports.writeLeaveAttendance = async (client, { ids, decided_by, decided_by_name }) => {
@@ -269,11 +274,6 @@ exports.writeLeaveAttendance = async (client, { ids, decided_by, decided_by_name
      JOIN tbl_leave_types lt ON lt.leave_type_id = lr.leave_type_id
      CROSS JOIN LATERAL generate_series(lr.from_date::timestamp, lr.to_date::timestamp, interval '1 day') AS d(day)
      WHERE lr.leave_request_id = ANY($1::uuid[])
-       AND EXTRACT(DOW FROM d.day) <> 0
-       AND NOT EXISTS (
-         SELECT 1 FROM tbl_holidays h
-         WHERE h.zodu_id = lr.zodu_id AND h.branch_id = lr.branch_id AND h.holiday_date = d.day::date
-       )
      ON CONFLICT (employee_id, attendance_date) DO UPDATE SET
        status           = 'On Leave',
        check_in_time    = NULL,

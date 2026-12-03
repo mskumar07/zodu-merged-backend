@@ -7,6 +7,11 @@ const { crud } = require('@zodu/security');
 // Employees (records, documents, faces) are not served here: they are employee-service's routes.
 
 module.exports = [
+  // Regularize requests: any signed-in employee asks for their own fix; approval is scoped in the handler (the employee's
+  // reporting manager, or the company Admin; never your own). Before the crud rules below, whose prefix would claim them.
+  { method: 'POST', path: '/api/attendance/regularize', authenticated: true },
+  { method: 'PUT', path: '/api/attendance/regularize/approve', authenticated: true },
+
   // Own attendance: any signed-in user; another employee's needs attendance:read (handler).
   { method: 'GET', path: '/api/attendance/my', authenticated: true },
   // Team dashboard (manager / Admin): the Attendance module. Listed before the own-dashboard rule below.
@@ -35,10 +40,13 @@ module.exports = [
   { method: 'GET', path: '/api/leave-types', authenticated: true },
   ...crud('/api/leave-types', 'settings'),
 
-  // Leave → Leave Policy. Anyone signed in may read them; adding, editing and deleting need the Settings module,
-  // like leave types. The company Admin always passes.
-  { method: 'GET', path: '/api/leave-policies', authenticated: true },
-  ...crud('/api/leave-policies', 'settings'),
+  // Dropdown values (accrual frequencies and the like): read-only, the same for every company; anyone signed in.
+  { method: 'GET', path: '/api/parameters', authenticated: true },
+
+  // Settings > Attendance Settings. Anyone signed in may read them (the punch screens show only the methods that
+  // are on); saving needs the Settings module. The company Admin always passes.
+  { method: 'GET', path: '/api/attendance-settings', authenticated: true },
+  ...crud('/api/attendance-settings', 'settings'),
 
   // Shift Allocation → Shift Templates. Anyone signed in may read them; adding, editing and deleting (which switches
   // a template off) need the Attendance module. The company Admin always passes.

@@ -4,6 +4,8 @@ const directory = require('../clients/employee-directory');
 const { httpError } = require('../utils/http-error');
 const { istToday } = require('../utils/ist');
 const { parseHolidaySheet } = require('../utils/holiday-sheet');
+const files = require('../utils/file-client');
+const { randomUUID } = require('crypto');
 
 // Leave management. Who may do what:
 //   - an employee applies for, previews and cancels (while Pending) their own leave;
@@ -101,23 +103,40 @@ function checkDates({ from_date, to_date }) {
 exports.previewLeave = async ({ zodu_id, branch_id, employee, from_date, to_date }) => {
   requireEmployee(employee);
   checkDates({ from_date, to_date });
-  const { days, overlaps } = await repo.previewDays({ zodu_id, branch_id, employee_id: employee.employee_id, from_date, to_date });
-  return { success: true, data: { days, overlaps } };
+  const { days, holidays, overlaps } = await repo.previewDays({ zodu_id, branch_id, employee_id: employee.employee_id, from_date, to_date });
+  // `holidays`: [{ date: "YYYY-MM-DD", name }] inside the range, so the screen can ask before applying over them.
+  return { success: true, data: { days, holidays, overlaps } };
 };
 
-exports.applyLeave = async ({ zodu_id, branch_id, employee, leave_type_id, from_date, to_date, reason }) => {
+/**
+ * Apply for leave. `file` (optional, a multer file) is stored in file-service under the new request's id,
+ * after the cheap checks and before the insert (the row keeps only the file id). If the insert then refuses
+ * the request (overlap, no working day, unknown type) the file is removed again.
+ */
+exports.applyLeave = async ({ zodu_id, branch_id, employee, leave_type_id, from_date, to_date, reason, file, req }) => {
   requireEmployee(employee);
   checkDates({ from_date, to_date });
 
+  const leave_request_id = randomUUID();
+  const ctx = file ? files.requestCtx(req, { zoduId: zodu_id, branchId: branch_id }) : null;
+  const [stored] = file ? await files.upload(ctx, { module: 'leave', entityId: leave_request_id, files: [file] }) : [];
+
   let row;
   try {
-    row = await repo.insertRequest({ zodu_id, branch_id, employee_id: employee.employee_id, leave_type_id, from_date, to_date, reason });
+    row = await repo.insertRequest({
+      zodu_id, branch_id, employee_id: employee.employee_id, leave_type_id, from_date, to_date, reason,
+      leave_request_id, attachment_file_id: stored?.file_id ?? null,
+    });
   } catch (err) {
+    if (stored) files.quietly(files.remove(ctx, [stored.file_id]));
     if (err.code === PG.EXCLUSION_VIOLATION) throw httpError(409, 'You already have leave on some of these dates');
-    if (err.code === PG.CHECK_VIOLATION) throw httpError(400, 'These dates have no working day (Sundays and holidays are not counted)');
+    if (err.code === PG.CHECK_VIOLATION) throw httpError(400, 'These dates have no leave day');
     throw err;
   }
-  if (!row) throw httpError(404, 'Leave type not found');
+  if (!row) {
+    if (stored) files.quietly(files.remove(ctx, [stored.file_id]));
+    throw httpError(404, 'Leave type not found');
+  }
   return { success: true, data: row };
 };
 

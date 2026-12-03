@@ -1,5 +1,5 @@
 const db = require('../database/connection');
-const { likeOf, EMPLOYEES_CTE } = require('../utils/sql');
+const { likeOf, EMPLOYEES_CTE, shownStatus } = require('../utils/sql');
 const { rosterJson } = require('../clients/employee-directory');
 
 // Employee dashboard queries. Each one is a single index range scan: tbl_attendance on its
@@ -10,11 +10,11 @@ const { rosterJson } = require('../clients/employee-directory');
 exports.findDays = async ({ zodu_id, branch_id, employee_id, from, to }) => {
   const { rows } = await db.query(
     `SELECT TO_CHAR(attendance_date, 'YYYY-MM-DD') AS date,
-            status,
+            ${shownStatus()} AS status, day_result, is_late, late_minutes,
             TO_CHAR(check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_in_time,
             TO_CHAR(check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_out_time,
             CASE WHEN check_out_time > check_in_time
-                 THEN ROUND(EXTRACT(EPOCH FROM (check_out_time - check_in_time)) / 60)::int END AS working_minutes
+                 THEN ROUND(EXTRACT(EPOCH FROM (DATE_TRUNC('minute', check_out_time) - DATE_TRUNC('minute', check_in_time))) / 60)::int END AS working_minutes
      FROM tbl_attendance
      WHERE employee_id = $1 AND zodu_id = $2 AND branch_id = $3
        AND attendance_date >= $4::date AND attendance_date < $5::date`,
@@ -52,7 +52,7 @@ team AS MATERIALIZED (
 ),
 -- one index range scan covering the week and the trend range (a month may not contain the whole week)
 att AS MATERIALIZED (
-  SELECT a.attendance_date, a.employee_id, a.status
+  SELECT a.attendance_date, a.employee_id, ${shownStatus('a')} AS status
   FROM tbl_attendance a
   JOIN team t ON t.employee_id = a.employee_id
   WHERE a.zodu_id = $1 AND a.branch_id = $2
@@ -105,11 +105,11 @@ SELECT
      FROM (SELECT ($11::int + ROW_NUMBER() OVER (ORDER BY pg.attendance_date DESC, pg.name, pg.employee_id))::int AS no,
                   pg.employee_id, pg.employee_code, pg.name AS employee_name,
                   TO_CHAR(pg.attendance_date, 'YYYY-MM-DD') AS attendance_date,
-                  pg.status,
+                  pg.status, COALESCE(x.is_late, FALSE) AS is_late, COALESCE(x.late_minutes, 0) AS late_minutes, x.day_result,
                   TO_CHAR(x.check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_in_time,
                   TO_CHAR(x.check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_out_time,
                   CASE WHEN x.check_out_time > x.check_in_time
-                       THEN ROUND(EXTRACT(EPOCH FROM (x.check_out_time - x.check_in_time)) / 60)::int END AS working_minutes
+                       THEN ROUND(EXTRACT(EPOCH FROM (DATE_TRUNC('minute', x.check_out_time) - DATE_TRUNC('minute', x.check_in_time))) / 60)::int END AS working_minutes
            FROM (SELECT a.attendance_date, a.status, t.employee_id, t.employee_code, t.name
                  FROM wk a
                  JOIN team t ON t.employee_id = a.employee_id
@@ -117,7 +117,7 @@ SELECT
                  ORDER BY a.attendance_date DESC, t.name, t.employee_id
                  LIMIT $10 OFFSET $11) pg
            LEFT JOIN LATERAL (
-             SELECT k.check_in_time, k.check_out_time
+             SELECT k.check_in_time, k.check_out_time, k.is_late, k.late_minutes, k.day_result
              FROM tbl_attendance k
              WHERE k.employee_id = pg.employee_id AND k.attendance_date = pg.attendance_date
            ) x ON TRUE) p) AS log,

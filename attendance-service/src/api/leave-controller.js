@@ -19,6 +19,14 @@ const upload = multer({
   limits: { fileSize: SHEET_MAX_BYTES, files: 1 },
 });
 
+// A leave attachment (medical certificate, invitation, ...): one optional file, held in memory and handed to
+// file-service. file-service re-checks the type from the file's bytes; this only caps the size early.
+const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+const attachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: ATTACHMENT_MAX_BYTES, files: 1 },
+}).single('attachment');
+
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 /** Answers an expected failure with its own status and message; anything else is logged and is a plain 500. */
@@ -65,11 +73,23 @@ router.get('/holidays', route({ schemaName: 'leave_holidays', what: 'holidays', 
 // GET /api/leave/preview?from_date=&to_date=      the days a range would count, and whether it overlaps my leave
 router.get('/preview', route({ schemaName: 'leave_preview', what: 'preview', run: (i) => service.previewLeave(i) }));
 
-// POST /api/leave      { leave_type_id, from_date, to_date, reason }
-router.post('/', route({
+// POST /api/leave      { leave_type_id, from_date, to_date, reason, attachment? }
+// JSON, or multipart/form-data when a file is attached (field `attachment`, optional, 5 MB).
+const applyLeave = route({
   schemaName: 'leave_apply', source: 'body', what: 'apply',
-  run: async (i) => ({ status: 201, body: await service.applyLeave(i) }),
-}));
+  run: async (i) => ({ status: 201, body: await service.applyLeave({ ...i, file: i.req.file }) }),
+});
+router.post('/', (req, res, next) => {
+  if (!req.is('multipart/form-data')) return applyLeave(req, res, next);
+  attachmentUpload(req, res, (err) => {
+    if (!err) return applyLeave(req, res, next);
+    if (err instanceof multer.MulterError) {
+      const tooBig = err.code === 'LIMIT_FILE_SIZE';
+      return res.status(tooBig ? 413 : 400).json({ success: false, error: tooBig ? 'The attachment is larger than 5 MB' : 'Attach one file in the "attachment" field' });
+    }
+    return fail(res, err, 'apply');
+  });
+});
 
 // PUT /api/leave/:leave_request_id/cancel      my own Pending request
 router.put('/:leave_request_id/cancel', route({ schemaName: 'leave_cancel', source: 'body', what: 'cancel', run: (i) => service.cancelLeave(i) }));

@@ -25,7 +25,13 @@ const fields = {
   carry_forward:          Joi.boolean(),
   // Whether it is needed (carry_forward on) or ignored (off) is decided by the service, which has the whole row.
   carry_forward_max_days: Joi.number().min(0).max(366).precision(1),
+  // 'COUNT' = up to carry_forward_max_days, 'FULL' = the whole unused balance.
+  carry_forward_option: Joi.string().valid('COUNT', 'FULL'),
   encashment:  Joi.boolean(),
+  encashment_option:   Joi.string().valid('COUNT', 'FULL'),
+  encashment_max_days: Joi.number().min(0).max(366).precision(1),
+  // An id from /api/parameters?group=ACCRUAL_FREQUENCY; left out on create = Monthly.
+  accrual_frequency_id: Joi.string().guid(),
   applicable_to:  Joi.string().valid('ALL', 'DEPARTMENTS'),
   // Department ids are opaque to this service (there is no departments table here yet).
   department_ids: Joi.array().items(Joi.string().trim().max(64)).max(200).unique(),
@@ -52,7 +58,11 @@ exports.leave_type_create = Joi.object({
   is_paid:     fields.is_paid.default(true),
   carry_forward:          fields.carry_forward.default(false),
   carry_forward_max_days: fields.carry_forward_max_days.default(0),
+  carry_forward_option:   fields.carry_forward_option.default('COUNT'),
   encashment:  fields.encashment.default(false),
+  encashment_option:   fields.encashment_option.default('COUNT'),
+  encashment_max_days: fields.encashment_max_days.default(0),
+  accrual_frequency_id: fields.accrual_frequency_id,
   applicable_to:  fields.applicable_to.default('ALL'),
   department_ids: fields.department_ids.default([]),
   effective_from: fields.effective_from,
@@ -64,5 +74,5 @@ exports.leave_type_update = Joi.object({
   ...zodu_branch,
   leave_type_id,
   ...fields,
-}).or('name', 'code', 'annual_days', 'is_paid', 'carry_forward', 'carry_forward_max_days', 'encashment',
-  'applicable_to', 'department_ids', 'effective_from', 'is_active');
+}).or('name', 'code', 'annual_days', 'is_paid', 'carry_forward', 'carry_forward_max_days', 'carry_forward_option',
+  'encashment', 'encashment_option', 'encashment_max_days', 'accrual_frequency_id', 'applicable_to', 'department_ids', 'effective_from', 'is_active');

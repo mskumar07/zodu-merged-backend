@@ -16,6 +16,15 @@ const COLUMNS = `
   CASE applicable_to WHEN 'ALL' THEN 'All Employees' ELSE 'Selected Departments' END AS applicable_label,
   department_ids`;
 
+/** Is `date` ("YYYY-MM-DD") a holiday of the branch? One primary-key lookup (uq_holidays_branch_date). */
+exports.existsOn = async ({ zodu_id, branch_id, date }) => {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM tbl_holidays WHERE zodu_id = $1 AND branch_id = $2 AND holiday_date = $3::date`,
+    [zodu_id, branch_id, date]
+  );
+  return rowCount > 0;
+};
+
 /** The year's holidays, by date. `type` (the exact stored value) narrows it, `search` matches the name. */
 exports.list = async ({ zodu_id, branch_id, from, to, type = null, search }) => {
   const { rows } = await db.query(

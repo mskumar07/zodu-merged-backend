@@ -65,6 +65,7 @@ const PERM = {
   CHECKLIST: 'Checklist / Tasklist',
   SALES:     'Sales History',
   REPORTS:   'Reports',
+  ATTENDANCE:'Attendance',
 };
 
 // Menu pictures, shown in the apps: 1800px is sharp on any screen.
@@ -101,6 +102,9 @@ const MODULES = {
   // checklist-v2-service: reference images on a checklist, proof photos on a run item, and
   // reference files on a task (photos, PDF, Word, Excel; images re-encoded, documents as they are).
   'checklist-v2':     { scope: 'branch', allowedTypes: [...IMAGES, MIME.PDF, MIME.DOC, MIME.DOCX, MIME.XLSX], maxSizeMb: 10, categories: ['images', 'photos', 'task-files'], access: 'private', permission: PERM.CHECKLIST, transform: PHOTO },
+  // attendance-service: the optional document on a leave request (medical certificate, invitation, ...).
+  // Uploaded by the service for the employee applying (/internal/upload); read back through the service's responses.
+  'leave':            { scope: 'branch', allowedTypes: [...IMAGES, MIME.PDF, MIME.DOC, MIME.DOCX], maxSizeMb: 5, access: 'private', permission: PERM.ATTENDANCE, transform: DOCUMENT },
   'invoice':          { scope: 'branch', allowedTypes: PDF,                           maxSizeMb: 10, access: 'private', permission: PERM.SALES, keepOnDelete: true },
   'reports':          { scope: 'branch', allowedTypes: [MIME.PDF, MIME.XLSX, MIME.CSV], maxSizeMb: 25, categories: ['gst', 'sales', 'stock', 'purchase', 'expense', 'inventory'], access: 'private', permission: PERM.REPORTS, keepOnDelete: true },
   'documents':        { scope: 'tenant', allowedTypes: [...IMAGES, ...DOCS],          maxSizeMb: 10, access: 'private', permission: PERM.SETTINGS, transform: DOCUMENT },

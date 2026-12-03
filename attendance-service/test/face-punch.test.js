@@ -8,11 +8,16 @@ jest.mock('../src/repository/attendance-repo', () => ({
   checkOut: jest.fn(),
   findToday: jest.fn(),
   findTodayPunch: jest.fn(),
+  findPunchState: jest.fn(),
 }));
 jest.mock('../src/clients/face-identify', () => ({ identifyFace: jest.fn() }));
+// Attendance Settings: a branch that never saved them (version 0) is not checked, which is what these tests are about.
+jest.mock('../src/services/attendance-settings-service', () => ({ cached: jest.fn() }));
+jest.mock('../src/repository/holiday-repo', () => ({ existsOn: jest.fn() }));
 
 const repo = require('../src/repository/attendance-repo');
 const faceClient = require('../src/clients/face-identify');
+const settingsService = require('../src/services/attendance-settings-service');
 const service = require('../src/services/attendance-service');
 
 const ASHA = { employee_id: 'E1', employee_name: 'Asha', employee_code: 'EMP1', similarity: 0.91 };
@@ -26,6 +31,9 @@ const tenant = { zodu_id: 'Z001', branch_id: 'B1' };
 beforeEach(() => {
   jest.resetAllMocks();
   faceClient.identifyFace.mockResolvedValue(ASHA);
+  settingsService.cached.mockResolvedValue({ settings: {}, version: 0 });
+  // An open check-in today: what a check-out needs to find.
+  repo.findPunchState.mockResolvedValue({ status: 'Present', check_in_time: new Date('2026-11-24T03:32:11Z'), check_out_time: null, is_late: false });
 });
 
 describe('self', () => {
@@ -38,7 +46,7 @@ describe('self', () => {
     const res = await service.faceSelf({ ...tenant, employee, expect: 'in', file: photo });
 
     expect(faceClient.identifyFace).toHaveBeenCalledWith({ ...tenant, employee_id: 'E1', file: photo });
-    expect(repo.checkIn).toHaveBeenCalledWith({ ...tenant, employee_id: 'E1', employee_name: 'Asha' });
+    expect(repo.checkIn).toHaveBeenCalledWith(expect.objectContaining({ ...tenant, employee_id: 'E1', employee_name: 'Asha', method: 'mobile_face' }));
     expect(res.data).toEqual(expect.objectContaining({
       type: 'in', employee_id: 'E1', employee_name: 'Asha', check_in_time: '2026-11-24T09:02:11', check_out_time: null, similarity: 0.91,
     }));
@@ -50,7 +58,7 @@ describe('self', () => {
 
     const res = await service.faceSelf({ ...tenant, employee, expect: 'out', file: photo });
 
-    expect(repo.checkOut).toHaveBeenCalledWith({ employee_id: 'E1' });
+    expect(repo.checkOut).toHaveBeenCalledWith(expect.objectContaining({ employee_id: 'E1', method: 'mobile_face' }));
     expect(res.data).toEqual(expect.objectContaining({ type: 'out', check_out_time: '2026-11-24T18:01:00' }));
   });
 
@@ -59,8 +67,7 @@ describe('self', () => {
     await expect(service.faceSelf({ ...tenant, employee, expect: 'in', file: photo }))
       .rejects.toMatchObject({ status: 409, message: 'You have already checked in today' });
 
-    repo.checkOut.mockResolvedValue(null);
-    repo.findToday.mockResolvedValue(null);
+    repo.findPunchState.mockResolvedValue(null);
     await expect(service.faceSelf({ ...tenant, employee, expect: 'out', file: photo }))
       .rejects.toMatchObject({ status: 400, message: 'You have not checked in today' });
   });
@@ -83,9 +90,9 @@ describe('kiosk', () => {
     const res = await service.faceKiosk({ ...tenant, marker, file: photo });
 
     expect(faceClient.identifyFace).toHaveBeenCalledWith({ ...tenant, file: photo });
-    expect(repo.checkIn).toHaveBeenCalledWith({
-      ...tenant, employee_id: 'E1', employee_name: 'Asha', marked_by: 'M1', marked_by_name: 'Manager',
-    });
+    expect(repo.checkIn).toHaveBeenCalledWith(expect.objectContaining({
+      ...tenant, employee_id: 'E1', employee_name: 'Asha', marked_by: 'M1', marked_by_name: 'Manager', method: 'device_face',
+    }));
     expect(res.data.type).toBe('in');
   });
 
@@ -102,7 +109,7 @@ describe('kiosk', () => {
     const res = await service.faceKiosk({ ...tenant, marker, file: photo });
 
     expect(repo.checkIn).not.toHaveBeenCalled();
-    expect(repo.checkOut).toHaveBeenCalledWith({ employee_id: 'E1' });
+    expect(repo.checkOut).toHaveBeenCalledWith(expect.objectContaining({ employee_id: 'E1', method: 'device_face' }));
     expect(res.data).toEqual(expect.objectContaining({ type: 'out', check_out_time: '2026-11-24T18:01:00' }));
   });
 
