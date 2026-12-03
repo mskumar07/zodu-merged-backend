@@ -24,6 +24,9 @@ const shortDate = (s) => `${Number(s.slice(8))} ${MONTHS[Number(s.slice(5, 7)) -
 const hours = (minutes) => Math.round((minutes / 60) * 100) / 100;
 const hoursText = (minutes) => (minutes == null ? null : `${hours(minutes).toFixed(2)} hrs`);
 
+// "0h 17m" (whole minutes) for the log rows; the summary cards keep decimal hours.
+const durationText = (minutes) => (minutes == null ? null : `${Math.floor(minutes / 60)}h ${Math.round(minutes % 60)}m`);
+
 const toBalance = (r) => ({
   leave_type_id: r.leave_type_id,
   code:      r.code,
@@ -74,10 +77,13 @@ exports.getDashboard = async ({ zodu_id, branch_id, employee, week_start, month,
       label: `${WEEKDAYS[toDate(date).getUTCDay()]}, ${shortDate(date)}`,   // "Mon, 16 Nov"
       is_today: date === today,
       status,
+      day_result: r?.day_result ?? null,            // 'half' shows as Half Day; 'absent' already arrives as status Absent
+      is_late: !!r?.is_late,                        // checked in after start + grace
+      late_minutes: r?.late_minutes || 0,
       check_in_time: r?.check_in_time ?? null,      // "09:07 AM"
       check_out_time: r?.check_out_time ?? null,
       log_hours: r?.working_minutes ? hours(r.working_minutes) : null,
-      log_hours_text: hoursText(r?.working_minutes),   // "9.00 hrs"
+      log_hours_text: durationText(r?.working_minutes),   // "9h 0m"
     });
   }
 
@@ -91,6 +97,8 @@ exports.getDashboard = async ({ zodu_id, branch_id, employee, week_start, month,
       day: d,
       is_today: date === today,
       status: byDate.get(date)?.status ?? null,
+      is_late: !!byDate.get(date)?.is_late,
+      day_result: byDate.get(date)?.day_result ?? null,
     });
   }
 
@@ -235,7 +243,7 @@ exports.getTeamDashboard = ({ zodu_id, branch_id, user_id, is_owner, date, view 
             attendance_date,                                   // "2026-11-19"
             date: shortDate(attendance_date),                  // "19 Nov"
             log_hours: working_minutes == null ? null : hours(working_minutes),
-            log_hours_text: hoursText(working_minutes),        // "8.83 hrs"
+            log_hours_text: durationText(working_minutes),        // "8h 50m"
           })),
           pagination: { total: r.log_total, page, limit, pages: Math.ceil(r.log_total / limit) },
         },

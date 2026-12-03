@@ -1,5 +1,5 @@
 const db = require('../database/connection');
-const { EMPLOYEES_CTE } = require('../utils/sql');
+const { EMPLOYEES_CTE, shownStatus } = require('../utils/sql');
 const { rosterJson } = require('../clients/employee-directory');
 
 // Employees come from employee-service: each query that reads them starts with `WITH ${EMPLOYEES_CTE(n)}`, a
@@ -21,6 +21,7 @@ exports.upsertAttendance = async (client, d) => {
        remarks        = EXCLUDED.remarks,
        marked_by      = EXCLUDED.marked_by,
        marked_by_name = EXCLUDED.marked_by_name,
+       day_result     = NULL,
        updated_at     = NOW()
      RETURNING *`,
     [
@@ -43,7 +44,7 @@ const EMPLOYEE_DAY_COLUMNS = `
   a.status,
   TO_CHAR(a.check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS check_in_time,
   TO_CHAR(a.check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS check_out_time,
-  CASE WHEN a.check_out_time > a.check_in_time THEN ROUND(EXTRACT(EPOCH FROM (a.check_out_time - a.check_in_time)) / 60)::int END AS working_minutes,
+  CASE WHEN a.check_out_time > a.check_in_time THEN ROUND(EXTRACT(EPOCH FROM (DATE_TRUNC('minute', a.check_out_time) - DATE_TRUNC('minute', a.check_in_time))) / 60)::int END AS working_minutes,
   a.remarks`;
 
 /**
@@ -72,6 +73,7 @@ exports.saveEmployeeDay = async (d) => {
          remarks        = EXCLUDED.remarks,
          marked_by      = EXCLUDED.marked_by,
          marked_by_name = EXCLUDED.marked_by_name,
+         day_result     = NULL,
          updated_at     = NOW()
        RETURNING employee_id, status, check_in_time, check_out_time, remarks
      )
@@ -147,15 +149,15 @@ exports.findTeamAttendance = async ({ zodu_id, branch_id, employee_id, month, ye
        FROM page p
        CROSS JOIN LATERAL (
          SELECT
-           COUNT(*) FILTER (WHERE a.status = 'Present')::int    AS present_days,
-           COUNT(*) FILTER (WHERE a.status = 'Absent')::int     AS absent_days,
+           COUNT(*) FILTER (WHERE ${shownStatus('a')} = 'Present')::int    AS present_days,
+           COUNT(*) FILTER (WHERE ${shownStatus('a')} = 'Absent')::int     AS absent_days,
            COUNT(*) FILTER (WHERE a.status = 'On Leave')::int   AS leave_days,
            COUNT(*) FILTER (WHERE a.status = 'Weekly Off')::int AS weekly_off_days,
            COALESCE(
              jsonb_object_agg(
                TO_CHAR(a.attendance_date, 'YYYY-MM-DD'),
                jsonb_build_object(
-                 'status', a.status,
+                 'status', ${shownStatus('a')},
                  'check_in_time',  TO_CHAR(a.check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM'),
                  'check_out_time', TO_CHAR(a.check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM')
                )
@@ -174,8 +176,8 @@ exports.findTeamAttendance = async ({ zodu_id, branch_id, employee_id, month, ye
       `WITH ${EMPLOYEES_CTE(6)}
        SELECT
          (SELECT COUNT(*)::int FROM tbl_employees e WHERE ${TEAM_BASE}) AS total_employees,
-         COUNT(*) FILTER (WHERE a.status = 'Present')::int    AS total_present_days,
-         COUNT(*) FILTER (WHERE a.status = 'Absent')::int     AS total_absent_days,
+         COUNT(*) FILTER (WHERE ${shownStatus('a')} = 'Present')::int    AS total_present_days,
+         COUNT(*) FILTER (WHERE ${shownStatus('a')} = 'Absent')::int     AS total_absent_days,
          COUNT(*) FILTER (WHERE a.status = 'On Leave')::int   AS total_leave_days,
          COUNT(*) FILTER (WHERE a.status = 'Weekly Off')::int AS total_weekly_off_days
        FROM tbl_attendance a
@@ -200,18 +202,27 @@ exports.findTeamDay = async ({ zodu_id, branch_id, employee_id, attendance_date,
       `WITH ${EMPLOYEES_CTE(9)}
        SELECT
          e.employee_id, e.employee_code, e.name AS employee_name,
-         a.status,
+         ${shownStatus('a')} AS status, a.day_result,
          TO_CHAR(a.check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_in_time,
          TO_CHAR(a.check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_out_time,
-         CASE WHEN a.check_out_time > a.check_in_time THEN ROUND(EXTRACT(EPOCH FROM (a.check_out_time - a.check_in_time)) / 60)::int END AS working_minutes,
+         CASE WHEN a.check_out_time > a.check_in_time THEN ROUND(EXTRACT(EPOCH FROM (DATE_TRUNC('minute', a.check_out_time) - DATE_TRUNC('minute', a.check_in_time))) / 60)::int END AS working_minutes,
          a.remarks,
+         a.is_late, a.late_minutes,
+         rg.regularization_id,
+         TO_CHAR(rg.check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS reg_check_in_time,
+         TO_CHAR(rg.check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS reg_check_out_time,
+         rg.remarks AS reg_remarks,
+         TO_CHAR(rg.applied_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY, HH12:MI AM') AS reg_applied_on,
          COUNT(*) OVER()::int AS filtered_total
        FROM tbl_employees e
        LEFT JOIN tbl_attendance a
          ON a.employee_id = e.employee_id AND a.attendance_date = $4::date
+       -- The day's Pending regularize request, if any: at most one per employee and day (uq_regularization_one_pending).
+       LEFT JOIN tbl_attendance_regularizations rg
+         ON rg.employee_id = e.employee_id AND rg.attendance_date = $4::date AND rg.status = 'Pending'
        WHERE ${TEAM_BASE}
          AND ($5::text IS NULL OR e.name ILIKE $5 OR e.employee_code ILIKE $5)
-         AND ($6::text IS NULL OR ($6 = 'none' AND a.status IS NULL) OR a.status = $6)
+         AND ($6::text IS NULL OR ($6 = 'none' AND a.status IS NULL) OR ${shownStatus('a')} = $6)
        ORDER BY e.name, e.employee_id
        LIMIT $7 OFFSET $8`,
       [zodu_id, branch_id, employee_id, attendance_date, likeOf(search), status || null, limit, offset, roster]
@@ -220,8 +231,8 @@ exports.findTeamDay = async ({ zodu_id, branch_id, employee_id, attendance_date,
       `WITH ${EMPLOYEES_CTE(5)}
        SELECT
          COUNT(*)::int                                          AS total_employees,
-         COUNT(*) FILTER (WHERE a.status = 'Present')::int      AS present,
-         COUNT(*) FILTER (WHERE a.status = 'Absent')::int       AS absent,
+         COUNT(*) FILTER (WHERE ${shownStatus('a')} = 'Present')::int      AS present,
+         COUNT(*) FILTER (WHERE ${shownStatus('a')} = 'Absent')::int       AS absent,
          COUNT(*) FILTER (WHERE a.status = 'On Leave')::int     AS on_leave,
          COUNT(*) FILTER (WHERE a.status = 'Weekly Off')::int   AS weekly_off
        FROM tbl_employees e
@@ -241,11 +252,12 @@ exports.findTeamDay = async ({ zodu_id, branch_id, employee_id, attendance_date,
 const DAY_COLUMNS = `
   TO_CHAR(attendance_date, 'DD Mon YYYY') AS attendance_date,
   TO_CHAR(attendance_date, 'Dy') AS day,
-  status,
+  ${shownStatus()} AS status,
   TO_CHAR(check_in_time  AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_in_time,
   TO_CHAR(check_out_time AT TIME ZONE 'Asia/Kolkata', 'HH12:MI AM') AS check_out_time,
-  CASE WHEN check_out_time > check_in_time THEN ROUND(EXTRACT(EPOCH FROM (check_out_time - check_in_time)) / 60)::int END AS working_minutes,
-  remarks`;
+  CASE WHEN check_out_time > check_in_time THEN ROUND(EXTRACT(EPOCH FROM (DATE_TRUNC('minute', check_out_time) - DATE_TRUNC('minute', check_in_time))) / 60)::int END AS working_minutes,
+  remarks,
+  is_late, late_minutes, day_result`;
 
 exports.findMyAttendance = async ({ employee_id, zodu_id, branch_id, month, year }) => {
   const { rows } = await db.query(
@@ -260,6 +272,21 @@ exports.findMyAttendance = async ({ employee_id, zodu_id, branch_id, month, year
   return rows;
 };
 
+// The branch's holidays in a month, for the My Attendance calendar (dates formatted like the day rows).
+exports.findMonthHolidays = async ({ zodu_id, branch_id, month, year }) => {
+  const { rows } = await db.query(
+    `SELECT TO_CHAR(holiday_date, 'DD Mon YYYY') AS holiday_date, TO_CHAR(holiday_date, 'Dy') AS day,
+            name, holiday_type
+     FROM tbl_holidays
+     WHERE zodu_id = $1 AND branch_id = $2
+       AND holiday_date >= MAKE_DATE($3::int, $4::int, 1)
+       AND holiday_date <  MAKE_DATE($3::int, $4::int, 1) + INTERVAL '1 month'
+     ORDER BY holiday_date`,
+    [zodu_id, branch_id, year, month]
+  );
+  return rows;
+};
+
 // ── SELF CHECK-IN / CHECK-OUT ────────────────────────────────────────────────
 // Both take their time from the database clock (never from the client) and
 // their calendar day from IST, so a wrong device clock or time zone can't
@@ -267,29 +294,59 @@ exports.findMyAttendance = async ({ employee_id, zodu_id, branch_id, month, year
 // can't both win.
 
 const IST_TODAY = `(NOW() AT TIME ZONE 'Asia/Kolkata')::date`;
-const PUNCH_COLUMNS = DAY_COLUMNS;
+// What the settings made of the punch (migrations/attendance_punch_results.sql), returned with the row.
+const PUNCH_RESULT_COLUMNS = `is_early_out, early_out_minutes, worked_minutes, overtime_minutes`;
+const PUNCH_COLUMNS = `${DAY_COLUMNS}, ${PUNCH_RESULT_COLUMNS}`;
 
 /**
  * Today's check-in. Returns the row, or null if the employee already checked in today.
  * [marked_by] / [marked_by_name] default to the employee (self check-in); the face kiosk
- * passes the manager running it.
+ * passes the manager running it. [method], [is_late] / [late_minutes] and the settings versions are
+ * what Attendance Settings decided about this punch (the service worked them out); they are stored with it.
  */
-exports.checkIn = async ({ zodu_id, branch_id, employee_id, employee_name, marked_by, marked_by_name }) => {
+exports.checkIn = async ({
+  zodu_id, branch_id, employee_id, employee_name, marked_by, marked_by_name,
+  method = null, is_late = false, late_minutes = 0, general_version = null, hours_version = null,
+}) => {
   const { rows } = await db.query(
     `INSERT INTO tbl_attendance (
        zodu_id, branch_id, employee_id, attendance_date, status,
-       check_in_time, marked_by, marked_by_name
-     ) VALUES ($1, $2, $3, ${IST_TODAY}, 'Present', NOW(), $4, $5)
+       check_in_time, marked_by, marked_by_name,
+       check_in_method, is_late, late_minutes, general_settings_version, hours_settings_version
+     ) VALUES ($1, $2, $3, ${IST_TODAY}, 'Present', NOW(), $4, $5, $6, $7, $8, $9, $10)
      ON CONFLICT (employee_id, attendance_date) DO UPDATE SET
        status         = 'Present',
        check_in_time  = NOW(),
        check_out_time = NULL,
        marked_by      = EXCLUDED.marked_by,
        marked_by_name = EXCLUDED.marked_by_name,
+       check_in_method = EXCLUDED.check_in_method,
+       is_late         = EXCLUDED.is_late,
+       late_minutes    = EXCLUDED.late_minutes,
+       general_settings_version = EXCLUDED.general_settings_version,
+       hours_settings_version   = EXCLUDED.hours_settings_version,
+       check_out_method  = NULL,
+       is_early_out      = FALSE,
+       early_out_minutes = 0,
+       worked_minutes    = NULL,
+       overtime_minutes  = 0,
+       day_result        = NULL,
        updated_at     = NOW()
      WHERE tbl_attendance.check_in_time IS NULL
      RETURNING ${PUNCH_COLUMNS}`,
-    [zodu_id, branch_id, employee_id, marked_by || employee_id, marked_by_name || employee_name]
+    [zodu_id, branch_id, employee_id, marked_by || employee_id, marked_by_name || employee_name,
+      method, is_late, late_minutes, general_version, hours_version]
+  );
+  return rows[0] || null;
+};
+
+/** Today's row as the rules need it: status, both punch moments (Dates) and whether the check-in was late. */
+exports.findPunchState = async ({ employee_id }) => {
+  const { rows } = await db.query(
+    `SELECT status, check_in_time, check_out_time, is_late
+       FROM tbl_attendance
+      WHERE employee_id = $1 AND attendance_date = ${IST_TODAY}`,
+    [employee_id]
   );
   return rows[0] || null;
 };
@@ -311,15 +368,21 @@ exports.findTodayPunch = async ({ employee_id }) => {
   return rows[0] || null;
 };
 
-/** Today's check-out. Returns the row, or null if there is no open check-in to close. */
-exports.checkOut = async ({ employee_id }) => {
+/**
+ * Today's check-out. Returns the row, or null if there is no open check-in to close. The results are what
+ * Attendance Settings decided about the day (the service worked them out); they are stored with the check-out.
+ */
+exports.checkOut = async ({
+  employee_id, method = null, worked_minutes = null, is_early_out = false, early_out_minutes = 0, overtime_minutes = 0, day_result = null,
+}) => {
   const { rows } = await db.query(
     `UPDATE tbl_attendance
-        SET check_out_time = NOW(), updated_at = NOW()
+        SET check_out_time = NOW(), check_out_method = $2, worked_minutes = $3, is_early_out = $4,
+            early_out_minutes = $5, overtime_minutes = $6, day_result = $7, updated_at = NOW()
       WHERE employee_id = $1 AND attendance_date = ${IST_TODAY}
         AND status = 'Present' AND check_in_time IS NOT NULL AND check_out_time IS NULL
       RETURNING ${PUNCH_COLUMNS}`,
-    [employee_id]
+    [employee_id, method, worked_minutes, is_early_out, early_out_minutes, overtime_minutes, day_result]
   );
   return rows[0] || null;
 };

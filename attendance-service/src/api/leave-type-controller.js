@@ -40,8 +40,8 @@ router.get('/', route({ schemaName: 'leave_type_list', what: 'list', run: (i) =>
 // GET /api/leave-types/:leave_type_id                          Leave Type Details
 router.get('/:leave_type_id', route({ schemaName: 'leave_type_id', what: 'get', run: (i) => service.get(i) }));
 
-// POST /api/leave-types      { name, code, annual_days, is_paid?, carry_forward?, carry_forward_max_days?, encashment?,
-//                              applicable_to?, department_ids?, effective_from?, is_active? }
+// POST /api/leave-types      { name, code, annual_days, is_paid?, accrual_frequency_id?, carry_forward?, carry_forward_option?,
+//                              carry_forward_max_days?, encashment?, encashment_option?, encashment_max_days?, applicable_to?, department_ids?, effective_from?, is_active? }
 router.post('/', route({ schemaName: 'leave_type_create', source: 'body', what: 'create', status: 201, run: (i) => service.create(i) }));
 
 // PUT /api/leave-types/:leave_type_id      any of the fields above; the rest stay as they are

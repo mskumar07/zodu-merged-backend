@@ -442,6 +442,14 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/leave_management.sql
 # Leave Settings → Leave Types: paid / carry forward / encashment / applicability / effective-from
 # columns on tbl_leave_types (needs leave_management.sql first).
 apply "$ATTENDANCE_DB" attendance-service/migrations/leave_types_settings.sql
+# Parameters: the global table behind dropdown values (tbl_parameters), seeded with the accrual frequencies.
+apply "$ATTENDANCE_DB" attendance-service/migrations/parameters.sql
+# Leave Settings → Leave Types: accrual frequency, carry forward / encashment options (needs the two files above).
+apply "$ATTENDANCE_DB" attendance-service/migrations/leave_type_rules.sql
+# Settings → Attendance Settings: tbl_attendance_settings (one JSON row per branch per tab).
+apply "$ATTENDANCE_DB" attendance-service/migrations/attendance_settings.sql
+# Attendance Settings applied to punches: method, late / early-out / worked / overtime / day result on tbl_attendance.
+apply "$ATTENDANCE_DB" attendance-service/migrations/attendance_punch_results.sql
 # Shift Allocation Engine → Shift Templates: tbl_shift_templates.
 apply "$ATTENDANCE_DB" attendance-service/migrations/shift_templates.sql
 # Leave → Holidays: 'Restricted Holiday' type and applicable_to / department_ids on tbl_holidays.
@@ -449,8 +457,6 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/holidays_settings.sql
 # Team dashboard (GET /api/attendance/dashboard/team): covering index on tbl_attendance, partial index on
 # active employees, partial index on Pending leave requests (needs leave_management.sql first).
 apply "$ATTENDANCE_DB" attendance-service/migrations/team_dashboard_indexes.sql
-# Leave → Leave Policy: tbl_leave_policies (settings per branch; leave balances do not use them yet).
-apply "$ATTENDANCE_DB" attendance-service/migrations/leave_policies.sql
 # fn_purge_branch / fn_purge_company for the leave tables, tbl_leave_policies and tbl_shift_templates (was
 # leave_shift_purge_functions.sql; renamed so it runs once more with the leave policies added). REPLACES the
 # earlier versions; keep it last.
@@ -466,6 +472,10 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/shift_rotations.sql
 apply "$ATTENDANCE_DB" attendance-service/migrations/shift_assignments.sql
 # fn_purge_branch / fn_purge_company with the shift rotations added (REPLACES the earlier versions; keep it last).
 apply "$ATTENDANCE_DB" attendance-service/migrations/shift_rotations_purge_functions.sql
+# Leave Policy screen removed: purge functions without tbl_leave_policies, then DROP TABLE (DESTRUCTIVE; keep it last).
+apply "$ATTENDANCE_DB" attendance-service/migrations/drop_leave_policies.sql
+# Attendance → Regularize: tbl_attendance_regularizations + purge functions that include it (REPLACES the previous ones; keep it last).
+apply "$ATTENDANCE_DB" attendance-service/migrations/regularizations.sql
 
 # Older rows were written before PUBLIC_FILE_BASE_URL existed, so they carry
 # whatever origin the code defaulted to at the time (myzodu.com, zodu.in, ...).

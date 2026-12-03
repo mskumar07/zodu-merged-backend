@@ -3,14 +3,17 @@ jest.mock('../src/repository/leave-type-repo', () => ({
   list: jest.fn(), findById: jest.fn(), insert: jest.fn(async (t) => t), update: jest.fn(async (t) => t), deactivate: jest.fn(),
 }));
 
+jest.mock('../src/repository/parameter-repo', () => ({ isActive: jest.fn(async () => true) }));
+
 const repo = require('../src/repository/leave-type-repo');
+const parameters = require('../src/repository/parameter-repo');
 const service = require('../src/services/leave-type-service');
 
 const T = { zodu_id: 'Z001', branch_id: 'B1' };
 const ID = '9f0a1c2e-0000-4000-8000-000000000000';
 const base = {
   ...T, name: 'Casual Leave', code: 'CL', annual_days: 12, is_paid: true, carry_forward: false, carry_forward_max_days: 0,
-  encashment: false, applicable_to: 'ALL', department_ids: [], effective_from: '2026-01-01', is_active: true,
+  carry_forward_option: 'COUNT', encashment: false, encashment_option: 'COUNT', encashment_max_days: 0, applicable_to: 'ALL', department_ids: [], effective_from: '2026-01-01', is_active: true,
 };
 
 beforeEach(() => jest.clearAllMocks());
@@ -21,6 +24,25 @@ describe('create', () => {
     expect(repo.insert).not.toHaveBeenCalled();
     await service.create({ ...base, carry_forward: true, carry_forward_max_days: 10 });
     expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({ carry_forward: true, carry_forward_max_days: 10 }));
+  });
+
+  test('carry forward "full balance" needs no days and stores none', async () => {
+    await service.create({ ...base, carry_forward: true, carry_forward_option: 'FULL', carry_forward_max_days: 7 });
+    expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({ carry_forward_option: 'FULL', carry_forward_max_days: 0 }));
+  });
+
+  test('encashment by count needs days above 0; full balance and off store none', async () => {
+    await expect(service.create({ ...base, encashment: true, encashment_max_days: 0 })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/encashed/) });
+    await service.create({ ...base, encashment: true, encashment_option: 'FULL', encashment_max_days: 5 });
+    expect(repo.insert).toHaveBeenLastCalledWith(expect.objectContaining({ encashment_option: 'FULL', encashment_max_days: 0 }));
+    await service.create({ ...base, encashment: false, encashment_option: 'FULL', encashment_max_days: 5 });
+    expect(repo.insert).toHaveBeenLastCalledWith(expect.objectContaining({ encashment_option: 'COUNT', encashment_max_days: 0 }));
+  });
+
+  test('an accrual frequency that is not an active parameter is refused', async () => {
+    parameters.isActive.mockResolvedValueOnce(false);
+    await expect(service.create({ ...base, accrual_frequency_id: ID })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/accrual/) });
+    expect(repo.insert).not.toHaveBeenCalled();
   });
 
   test('carry forward off: the maximum is cleared whatever was typed', async () => {

@@ -1,6 +1,11 @@
 const db   = require('../database/connection');
 const repo = require('../repository/attendance-repo');
+const holidayRepo = require('../repository/holiday-repo');
 const faceClient = require('../clients/face-identify');
+const settingsService = require('./attendance-settings-service');
+const rules = require('../rules/punch-rules');
+const { istClock } = require('../utils/ist');
+const { createTtlCache } = require('../utils/ttl-cache');
 
 // ── MARK ATTENDANCE  (bulk — one save covers all employees for a date) ────────
 // Body: { zodu_id, branch_id, attendance_date, marked_by, marked_by_name,
@@ -142,6 +147,20 @@ exports.getTeamDay = async ({ zodu_id, branch_id, employee_id, attendance_date, 
         check_out_time: r.check_out_time,
         working_hours:  hoursText(r.working_minutes),   // "8h 57m"
         remarks:        r.remarks,
+        is_late:        !!r.is_late,
+        late_minutes:   r.late_minutes || 0,
+        day_result:     r.day_result || null,
+        // A Pending regularize request for this day (shown after the remarks), else null.
+        regularization: r.regularization_id
+          ? {
+              regularization_id: r.regularization_id,
+              check_in_time:     r.reg_check_in_time,    // "09:30 AM": the time the employee asks for
+              check_out_time:    r.reg_check_out_time,
+              remarks:           r.reg_remarks,
+              applied_on:        r.reg_applied_on,
+              status:            'Pending',
+            }
+          : null,
       })),
       pagination: pagination(rows[0]?.filtered_total ?? 0, parsedPage, parsedLimit),
     },
@@ -164,13 +183,19 @@ const toDay = (r) => ({
   check_out_time:  r.check_out_time,
   working_hours:   hoursText(r.working_minutes),   // "0h 22m"
   remarks:         r.remarks,
+  is_late:         !!r.is_late,          // checked in after start + grace
+  late_minutes:    r.late_minutes || 0,
+  day_result:      r.day_result || null,   // 'full' | 'half' | 'absent' once checked out; 'absent' also shows as status Absent
 });
 
 // Calendar day in India, the zone attendance days are kept in.
 const istToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 exports.getMyAttendance = async ({ employee_id, zodu_id, branch_id, month, year }) => {
-  const rows = await repo.findMyAttendance({ employee_id, zodu_id, branch_id, month, year });
+  const [rows, holidays] = await Promise.all([
+    repo.findMyAttendance({ employee_id, zodu_id, branch_id, month, year }),
+    repo.findMonthHolidays({ zodu_id, branch_id, month, year }),
+  ]);
 
   const count = { Present: 0, Absent: 0, 'On Leave': 0, 'Weekly Off': 0 };
   for (const r of rows) if (r.status in count) count[r.status] += 1;
@@ -190,6 +215,8 @@ exports.getMyAttendance = async ({ employee_id, zodu_id, branch_id, month, year 
         attendance_pct:  marked ? Math.round((100 * count.Present) / marked) : 0,
       },
       days: rows.map(toDay),
+      // The branch's holidays this month: { holiday_date: "25 Dec 2026", day: "Fri", name, holiday_type }
+      holidays,
     },
   };
 };
@@ -204,19 +231,76 @@ exports.AttendanceError = AttendanceError;
 exports.PunchError = AttendanceError;   // the name the punch code (and its tests) use
 const PunchError = AttendanceError;
 
-exports.checkIn = async ({ zodu_id, branch_id, employee }) => {
-  const row = await repo.checkIn({ zodu_id, branch_id, employee_id: employee.employee_id, employee_name: employee.name });
+// Every punch (button, face, kiosk) goes through runCheckIn / runCheckOut: Attendance Settings (General + Working
+// Hours) decide whether the punch is allowed (rules/punch-rules.js gates) and what it was (late, early out, worked,
+// overtime, the day's result), and the repository stores that with the punch. The settings come from memory
+// (attendance-settings-service cached()); a holiday is remembered for 5 minutes. So a punch costs the same two
+// statements as before: one read of today's row (check-out only) and the atomic write.
+
+const holidays = createTtlCache({ ttlMs: 5 * 60_000 });
+const isHoliday = (tenant, date) => holidays.get(`${tenant.zodu_id}|${tenant.branch_id}|${date}`, () => holidayRepo.existsOn({ ...tenant, date }));
+
+const loadSettings = (tenant) => Promise.all([settingsService.cached(tenant, 'general'), settingsService.cached(tenant, 'hours')]);
+const pointOf = ({ latitude, longitude }) => (latitude == null || longitude == null ? null : { lat: latitude, lng: longitude });
+
+/** The facts the rules judge a punch by. A holiday is only looked up when some setting is saved. */
+async function punchContext(tenant, general, hours, { method, latitude, longitude }, clock) {
+  const ctx = { general, hours, method, point: pointOf({ latitude, longitude }), clock, isHoliday: false };
+  if (rules.needsHoliday(ctx)) ctx.isHoliday = await isHoliday(tenant, clock.date);
+  return ctx;
+}
+
+const refuse = (refusal) => { throw new PunchError(refusal.status, refusal.message); };
+
+/** Check in: the gates, then the atomic write with what the settings made of it. Null = already checked in. */
+async function runCheckIn({ zodu_id, branch_id, employee_id, employee_name, marked_by, marked_by_name, method, latitude, longitude }) {
+  const tenant = { zodu_id, branch_id };
+  const clock = istClock();
+  const [general, hours] = await loadSettings(tenant);
+  const ctx = await punchContext(tenant, general, hours, { method, latitude, longitude }, clock);
+  const refusal = rules.evaluate(rules.CHECK_IN, ctx);
+  if (refusal) refuse(refusal);
+
+  return repo.checkIn({
+    zodu_id, branch_id, employee_id, employee_name, marked_by, marked_by_name, method,
+    ...rules.lateness(ctx), general_version: general.version, hours_version: hours.version,
+  });
+}
+
+/** Check out: needs today's open check-in; the gates; then the write with the day's result. Null = nothing to close. */
+async function runCheckOut({ zodu_id, branch_id, employee_id, method, latitude, longitude }) {
+  const tenant = { zodu_id, branch_id };
+  const now = new Date();
+  const clock = istClock(now);
+  const [[general, hours], punch] = await Promise.all([loadSettings(tenant), repo.findPunchState({ employee_id })]);
+  if (!punch || !punch.check_in_time) throw new PunchError(400, 'You have not checked in today');
+  if (punch.check_out_time || punch.status !== 'Present') throw new PunchError(409, 'You have already checked out today');
+
+  const ctx = await punchContext(tenant, general, hours, { method, latitude, longitude }, clock);
+  const refusal = rules.evaluate(rules.CHECK_OUT, ctx);
+  if (refusal) refuse(refusal);
+
+  return repo.checkOut({ employee_id, method, ...rules.checkOutResult({ ...ctx, punch, nowMs: now.getTime() }) });
+}
+
+// The day as the screens show it, plus what the settings decided (the mobile app can show "Late by 12 min").
+const punchData = (r) => ({
+  ...toDay(r),
+  is_early_out: r.is_early_out, early_out_minutes: r.early_out_minutes,
+  worked_minutes: r.worked_minutes, overtime_minutes: r.overtime_minutes,
+});
+
+exports.checkIn = async ({ zodu_id, branch_id, employee, method = 'web', latitude, longitude }) => {
+  const row = await runCheckIn({ zodu_id, branch_id, employee_id: employee.employee_id, employee_name: employee.name, method, latitude, longitude });
   if (!row) throw new PunchError(409, 'You have already checked in today');
-  return { success: true, data: toDay(row) };
+  return { success: true, data: punchData(row) };
 };
 
-exports.checkOut = async ({ employee }) => {
-  const row = await repo.checkOut({ employee_id: employee.employee_id });
-  if (row) return { success: true, data: toDay(row) };
-  // Nothing was closed: say why.
-  const today = await repo.findToday({ employee_id: employee.employee_id });
-  if (!today || !today.check_in_time) throw new PunchError(400, 'You have not checked in today');
-  throw new PunchError(409, 'You have already checked out today');
+exports.checkOut = async ({ zodu_id, branch_id, employee, method = 'web', latitude, longitude }) => {
+  const row = await runCheckOut({ zodu_id, branch_id, employee_id: employee.employee_id, method, latitude, longitude });
+  // The write found nothing to close: someone else (another tap, another device) closed it first.
+  if (!row) throw new PunchError(409, 'You have already checked out today');
+  return { success: true, data: punchData(row) };
 };
 
 // ── FACE CHECK-IN / CHECK-OUT ─────────────────────────────────────────────────
@@ -255,10 +339,11 @@ const facePunchResult = async (type, match) => {
  * Self check-in ([expect] 'in') or check-out ('out') by face: the photo must match the
  * caller's own registered face. Refused, like the buttons, when it isn't the right moment.
  */
-exports.faceSelf = async ({ zodu_id, branch_id, employee, expect, file }) => {
+exports.faceSelf = async ({ zodu_id, branch_id, employee, expect, file, latitude, longitude }) => {
   const match = await faceClient.identifyFace({ zodu_id, branch_id, employee_id: employee.employee_id, file });
-  if (expect === 'in') await exports.checkIn({ zodu_id, branch_id, employee });
-  else await exports.checkOut({ employee });
+  const punch = { zodu_id, branch_id, employee, method: 'mobile_face', latitude, longitude };
+  if (expect === 'in') await exports.checkIn(punch);
+  else await exports.checkOut(punch);
   return facePunchResult(expect, { ...match, employee_name: match.employee_name || employee.name });
 };
 
@@ -273,12 +358,13 @@ exports.faceKiosk = async ({ zodu_id, branch_id, marker, file }) => {
   const checkedIn = !!(today && today.check_in_iso && today.status === 'Present');
 
   if (!checkedIn) {
-    const row = await repo.checkIn({
+    const row = await runCheckIn({
       zodu_id, branch_id,
       employee_id: match.employee_id,
       employee_name: name,
       marked_by: marker?.employee_id,
       marked_by_name: marker?.name,
+      method: 'device_face',
     });
     // Lost a race with another scan / tap: it is already in.
     if (!row) throw new PunchError(409, `${name} has already checked in today.`);
@@ -288,7 +374,7 @@ exports.faceKiosk = async ({ zodu_id, branch_id, marker, file }) => {
   if (today.seconds_since_in < MIN_PUNCH_GAP_S) {
     throw new PunchError(409, `${name} already checked in at ${timeIst(today.check_in_iso)}.`);
   }
-  const row = await repo.checkOut({ employee_id: match.employee_id });
+  const row = await runCheckOut({ zodu_id, branch_id, employee_id: match.employee_id, method: 'device_face' });
   if (!row) throw new PunchError(409, `${name} has already checked out today.`);
   return facePunchResult('out', match);
 };

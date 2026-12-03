@@ -17,4 +17,14 @@ const EMPLOYEES_CTE = (n, name = 'tbl_employees') => `${name} AS (
     reporting_manager_id uuid, reporting_manager_name text, zodu_id text, branch_id text)
 )`;
 
-module.exports = { likeOf, EMPLOYEES_CTE };
+/**
+ * The status the screens and counts use for a tbl_attendance row (alias `a`, or none for a bare column).
+ * Stored status stays 'Present' for anyone who punched in; when Attendance Settings decided at check-out that
+ * the day was 'absent' (late / early out and under the Half Day Hours), the day is shown, and counted, as Absent.
+ */
+const shownStatus = (a = '') => {
+  const p = a ? `${a}.` : '';
+  return `(CASE WHEN ${p}status = 'Present' AND ${p}day_result = 'absent' THEN 'Absent' ELSE ${p}status END)`;
+};
+
+module.exports = { likeOf, EMPLOYEES_CTE, shownStatus };

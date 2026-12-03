@@ -15,12 +15,17 @@ app.set('router options', { strict: false });
 
 // Customer routes: access token, company/branch from the token, route permissions.
 app.use(security.middleware);
+// A stored file id (a leave attachment) becomes a fresh URL in every JSON response.
+app.use(require('./utils/file-client').fileUrlsMiddleware);
 
 // Employee records, documents, emergency contacts and faces are employee-service's (/employee/api/employees).
+// Before the attendance router: /api/attendance/regularize has its own router and rules.
+app.use('/api/attendance/regularize', require('./api/regularize-controller'));
 app.use('/api/attendance',  require('./api/attendance-controller'));
 app.use('/api/leave',       require('./api/leave-controller'));
 app.use('/api/leave-types', require('./api/leave-type-controller'));
-app.use('/api/leave-policies', require('./api/leave-policy-controller'));
+app.use('/api/parameters',  require('./api/parameter-controller'));
+app.use('/api/attendance-settings', require('./api/attendance-settings-controller'));
 app.use('/api/shift-templates', require('./api/shift-template-controller'));
 app.use('/api/shift-rotations', require('./api/shift-rotation-controller'));
 app.use('/api/shift-schedule', require('./api/shift-schedule-controller'));

@@ -95,9 +95,21 @@ exports.attendance_team_dashboard = Joi.object({
 });
 
 // ── CHECK-IN / CHECK-OUT  POST /api/attendance/check-in | check-out ──────────
-// No fields: the employee is the signed-in user and the time is the server's.
+// The employee is the signed-in user and the time is the server's. The app also says how it is punching
+// (`method`, 'web' when left out) and, from a phone, where (`latitude` + `longitude`), which Attendance Settings
+// judge: the method must be switched on, and a mobile punch must be inside the office radius.
 
-exports.attendance_punch = Joi.object({ ...zodu_branch });
+const PUNCH_METHODS = ['web', 'mobile_manual', 'mobile_face', 'device_biometric', 'device_face'];
+const where = {
+  latitude:  Joi.number().min(-90).max(90),
+  longitude: Joi.number().min(-180).max(180),
+};
+
+exports.attendance_punch = Joi.object({
+  ...zodu_branch,
+  method: Joi.string().valid(...PUNCH_METHODS).default('web'),
+  ...where,
+}).and('latitude', 'longitude');
 
 // ── FACE  POST /api/attendance/face/self · POST /api/attendance/face (multipart fields) ──
 // Self: no employee_id, the employee always comes from the token; [expect] is the punch the
@@ -105,7 +117,8 @@ exports.attendance_punch = Joi.object({ ...zodu_branch });
 exports.attendance_face_self = Joi.object({
   ...zodu_branch,
   expect: Joi.string().valid('in', 'out').required(),
-});
+  ...where,
+}).and('latitude', 'longitude');
 
 exports.attendance_face = Joi.object({ ...zodu_branch });
 
