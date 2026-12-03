@@ -251,7 +251,12 @@ const review = Joi.object({
     .when('decision', { is: 'REJECT', then: Joi.string().trim().min(1).required() }),
   row_version: Joi.number().integer().min(1).required(),
 });
-const reassign = Joi.object({ employee_id: anyUuid.required(), row_version: Joi.number().integer().min(1).required() });
+// One person (employee_id) or several (employee_ids: they share the run, any of them completes it).
+const reassign = Joi.object({
+  employee_id: anyUuid,
+  employee_ids: Joi.array().items(anyUuid).min(1).max(200).unique(),
+  row_version: Joi.number().integer().min(1).required(),
+}).xor('employee_id', 'employee_ids');
 
 const dashboardRange = Joi.object({ from: ymd, to: ymd }).and('from', 'to');
 
