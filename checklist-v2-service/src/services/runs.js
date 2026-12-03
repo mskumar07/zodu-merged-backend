@@ -417,32 +417,47 @@ async function review(tenant, id, body, ctx) {
 }
 
 async function reassign(tenant, id, body, ctx) {
+  const ids = [...new Set(body.employee_ids ?? [body.employee_id])];
   try {
     await withTransaction(async (db) => {
       const run = await locked(db, tenant, id);
       checkVersion(run, body.row_version);
       if (!OPEN.includes(run.status)) throw unprocessable('Only open checklists can be reassigned', 'RUN_CLOSED');
-      if (run.assignee_employee_id === body.employee_id) throw badRequest('Already assigned to this employee', 'SAME_ASSIGNEE');
-      // A manager reassigns their team's runs, and only to someone in their team.
-      if (ctx.scope && !ctx.scope.all && (!inScope(run, ctx.scope) || !ctx.scope.team.includes(body.employee_id))) {
+      const current = run.pool_employee_ids ?? (run.assignee_employee_id ? [run.assignee_employee_id] : []);
+      if (current.length === ids.length && ids.every((e) => current.includes(e))) {
+        throw badRequest('Already assigned to these employees', 'SAME_ASSIGNEE');
+      }
+      // A manager reassigns their team's runs, and only to people in their team.
+      if (ctx.scope && !ctx.scope.all && (!inScope(run, ctx.scope) || !ids.every((e) => ctx.scope.team.includes(e)))) {
         throw forbidden('You can only assign checklists to your own team', 'NOT_YOUR_TEAM');
       }
-      const { rows: [emp] } = await db.query(
-        `SELECT employee_name FROM ckl.employee_directory
-          WHERE zodu_id = $1 AND branch_id = $2 AND employee_id = $3 AND is_active`,
-        [tenant.zodu_id, tenant.branch_id, body.employee_id],
+      const { rows: emps } = await db.query(
+        `SELECT employee_id, employee_name FROM ckl.employee_directory
+          WHERE zodu_id = $1 AND branch_id = $2 AND employee_id = ANY ($3::uuid[]) AND is_active`,
+        [tenant.zodu_id, tenant.branch_id, ids],
       );
-      if (!emp) throw unprocessable('That employee is not active in this branch', 'EMPLOYEE_NOT_FOUND');
-      await db.query(
-        // Handing a shared run to one person: it is theirs alone from now on.
-        `UPDATE ckl.runs SET assignee_employee_id = $2, assignee_name = $3, pool_employee_ids = NULL, row_version = row_version + 1
-          WHERE id = $1`,
-        [id, body.employee_id, emp.employee_name],
-      );
+      if (emps.length !== ids.length) throw unprocessable('An employee is not active in this branch', 'EMPLOYEE_NOT_FOUND');
+      if (ids.length === 1) {
+        await db.query(
+          // Handing a shared run to one person: it is theirs alone from now on.
+          `UPDATE ckl.runs SET assignee_employee_id = $2, assignee_name = $3, pool_employee_ids = NULL, row_version = row_version + 1
+            WHERE id = $1`,
+          [id, ids[0], emps[0].employee_name],
+        );
+      } else {
+        await db.query(
+          // Several people: one shared run that only they (the pool) work on, like V017's shared runs.
+          `UPDATE ckl.runs SET assignee_employee_id = NULL, assignee_name = $3, pool_employee_ids = $2::uuid[], row_version = row_version + 1
+            WHERE id = $1`,
+          [id, ids, `${ids.length} people`],
+        );
+      }
     }, { actorUserId: ctx.userId });
   } catch (err) {
     if (err.code === '23505' && err.constraint === 'uq_run_slot') {
-      throw conflict('That employee already has this checklist for the same time', 'ALREADY_HAS_RUN');
+      throw conflict(ids.length === 1
+        ? 'That employee already has this checklist for the same time'
+        : 'A shared copy of this checklist already exists for the same time', 'ALREADY_HAS_RUN');
     }
     throw err;
   }
