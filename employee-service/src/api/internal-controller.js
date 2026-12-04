@@ -122,7 +122,7 @@ router.get('/employees/directory', async (req, res) => {
 // GET /internal/employees/roster — attendance-service only. The branch's employees (every status), which it
 // joins into its attendance / leave / dashboard queries instead of keeping an employee table of its own.
 // Query: zodu_id, branch_id → { data: [{ employee_id, employee_code, user_id, name, status, reporting_manager_id,
-// reporting_manager_name }] }. A branch's roster is a few hundred rows; capped so a bad scope can't return a table.
+// reporting_manager_name, date_of_joining }] }. A branch's roster is a few hundred rows; capped so a bad scope can't return a table.
 router.get('/employees/roster', async (req, res) => {
   const { zodu_id, branch_id } = req.query;
   if (typeof zodu_id !== 'string' || !zodu_id || typeof branch_id !== 'string' || !branch_id) {
@@ -131,6 +131,7 @@ router.get('/employees/roster', async (req, res) => {
   try {
     const { rows } = await db.query(
       `SELECT employee_id, employee_code, user_id, name, status, reporting_manager_id, reporting_manager_name,
+              TO_CHAR(date_of_joining, 'YYYY-MM-DD') AS date_of_joining,
               zodu_id, branch_id
          FROM tbl_employees
         WHERE zodu_id = $1 AND branch_id = $2

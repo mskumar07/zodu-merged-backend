@@ -1,6 +1,7 @@
 -- Settings > Attendance Settings (Console): one row per branch per tab, the tab's values as JSON.
 --
---   section    which tab: 'general' now, 'hours' and 'notifications' later (no new table or column needed)
+--   section    which tab: 'general' and 'hours' (Attendance Settings), 'leave_general' (Leave Settings > General);
+--              more later (no new table or column needed)
 --   settings   the tab's values (validated by the API before they are stored; missing keys fall back to defaults)
 --   version    1, 2, 3 ... bumped on every save. A save sends the version it loaded and is refused if someone
 --              else saved in between, so two admins never overwrite each other silently

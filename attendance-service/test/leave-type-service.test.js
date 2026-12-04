@@ -3,6 +3,7 @@ jest.mock('../src/repository/leave-type-repo', () => ({
   list: jest.fn(), findById: jest.fn(), insert: jest.fn(async (t) => t), update: jest.fn(async (t) => t), deactivate: jest.fn(),
 }));
 
+jest.mock('../src/repository/leave-balance-repo', () => ({ syncLeaveType: jest.fn(async () => 0) }));
 jest.mock('../src/repository/parameter-repo', () => ({ isActive: jest.fn(async () => true) }));
 
 const repo = require('../src/repository/leave-type-repo');

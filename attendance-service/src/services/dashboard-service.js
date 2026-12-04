@@ -1,5 +1,5 @@
 const repo      = require('../repository/dashboard-repo');
-const leaveRepo = require('../repository/leave-repo');
+const leaveBalances = require('./leave-balance-service');
 const { istToday } = require('../utils/ist');
 
 // "My Attendance" dashboard in one response: the week's check-in / check-out log with its summary
@@ -31,7 +31,7 @@ const toBalance = (r) => ({
   leave_type_id: r.leave_type_id,
   code:      r.code,
   name:      r.name,
-  available: Math.max(r.entitlement - r.availed - r.pending, 0),
+  available: r.balance,
   used:      r.availed,
 });
 
@@ -50,7 +50,7 @@ exports.getDashboard = async ({ zodu_id, branch_id, employee, week_start, month,
       from: wStart < mStart ? wStart : mStart,
       to: addDays(wEnd, 1) > mEnd ? addDays(wEnd, 1) : mEnd,
     }),
-    leaveRepo.findBalances({ zodu_id, branch_id, employee_id: employee.employee_id, year: Number(today.slice(0, 4)) }),
+    leaveBalances.balancesOf({ zodu_id, branch_id, employee }).then((b) => b.balances),
     repo.findUpcomingHolidays({ zodu_id, branch_id, from: today, limit: UPCOMING_HOLIDAYS }),
   ]);
 
