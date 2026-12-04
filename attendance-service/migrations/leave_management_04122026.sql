@@ -11,10 +11,7 @@
 -- Approved leave is written to tbl_attendance as 'On Leave' rows (tbl_attendance.leave_request_id
 -- remembers which leave they came from), so every attendance screen and count already includes it.
 --
--- Every branch gets the default leave types automatically (trigger below). A new company or branch
--- always starts with its first employee (the Admin row auth-service seeds), so inserting an employee
--- for a (zodu_id, branch_id) that has no leave types yet creates them. Existing branches are
--- back-filled at the end of this file.
+-- No default leave types are created: each company / branch adds its own on the Leave Types screen.
 --
 -- Needs the btree_gist extension (an exclusion constraint on "employee = AND dates overlap").
 -- Idempotent: safe to re-run.
@@ -97,43 +94,3 @@ ALTER TABLE tbl_attendance
 
 CREATE INDEX IF NOT EXISTS idx_attendance_leave_request
     ON tbl_attendance (leave_request_id) WHERE leave_request_id IS NOT NULL;
-
--- ── 5. Default leave types for a branch ──────────────────────────────────────
-CREATE OR REPLACE FUNCTION fn_seed_default_leave_types(p_zodu_id VARCHAR, p_branch_id VARCHAR)
-RETURNS VOID AS $$
-    INSERT INTO tbl_leave_types (zodu_id, branch_id, code, name, annual_days, sort_order)
-    VALUES (p_zodu_id, p_branch_id, 'CL', 'Casual Leave',    12, 1),
-           (p_zodu_id, p_branch_id, 'SL', 'Sick Leave',      12, 2),
-           (p_zodu_id, p_branch_id, 'PL', 'Privilege Leave', 24, 3),
-           (p_zodu_id, p_branch_id, 'EL', 'Earned Leave',    18, 4)
-    ON CONFLICT (zodu_id, branch_id, code) DO NOTHING;
-$$ LANGUAGE sql;
-
--- The first employee of a new company / branch (its Admin) creates that branch's leave types. For
--- every later employee this is a single index lookup that finds them and does nothing.
-CREATE OR REPLACE FUNCTION fn_employees_seed_leave_types()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM tbl_leave_types WHERE zodu_id = NEW.zodu_id AND branch_id = NEW.branch_id) THEN
-        PERFORM fn_seed_default_leave_types(NEW.zodu_id, NEW.branch_id);
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_employees_seed_leave_types ON tbl_employees;
-CREATE TRIGGER trg_employees_seed_leave_types
-    AFTER INSERT ON tbl_employees
-    FOR EACH ROW EXECUTE FUNCTION fn_employees_seed_leave_types();
-
--- ── 6. Existing companies / branches ─────────────────────────────────────────
-INSERT INTO tbl_leave_types (zodu_id, branch_id, code, name, annual_days, sort_order)
-SELECT b.zodu_id, b.branch_id, d.code, d.name, d.annual_days, d.sort_order
-FROM (SELECT DISTINCT zodu_id, branch_id FROM tbl_employees) b
-CROSS JOIN (VALUES
-    ('CL', 'Casual Leave',    12, 1),
-    ('SL', 'Sick Leave',      12, 2),
-    ('PL', 'Privilege Leave', 24, 3),
-    ('EL', 'Earned Leave',    18, 4)
-) AS d(code, name, annual_days, sort_order)
-ON CONFLICT (zodu_id, branch_id, code) DO NOTHING;

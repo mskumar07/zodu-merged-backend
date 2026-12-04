@@ -6,8 +6,10 @@ const zodu_branch = {
   branch_id: Joi.string().max(50).required(),
 };
 
-// The tabs of Attendance Settings. 'hours' and 'notifications' are added here when their screens exist.
-const SECTIONS = ['general', 'hours'];
+// The tabs stored in tbl_attendance_settings, one row per branch each. 'general' and 'hours' are Attendance Settings;
+// 'leave_general' is Leave Settings > General (named so it cannot clash with Attendance's 'general').
+// A new tab is a new entry here (fields + defaults below): no new table, column or route.
+const SECTIONS = ['general', 'hours', 'leave_general'];
 const section = Joi.string().valid(...SECTIONS).required();
 
 const days = (min, max) => Joi.number().integer().min(min).max(max);
@@ -41,10 +43,31 @@ const general = {
   halfDayHours:          Joi.number().min(0.5).max(24).precision(2),
   // Regularization
   regularizeEnabled:     Joi.boolean(),
-  requestWindowDays:     days(1, 365),
-  pastDateLimitDays:     days(1, 365),
+  monthlyRequestLimit:   days(1, 31),    // regularization requests one employee may raise per calendar month
   // Other Options
   allowWeeklyOffWork:    Joi.boolean(),
+};
+
+// ── Leave Settings > General tab ────────────────────────────────────────────────────────────────────────────
+// How the leave balance year is counted. Stored as a code (the screen shows the label), so rules can rely on it.
+const BALANCE_CALCULATIONS = ['CALENDAR_YEAR', 'FINANCIAL_YEAR', 'JOINING_ANNIVERSARY'];
+
+const leaveGeneral = {
+  // Leave Application
+  allowApply:           Joi.boolean(),
+  allowCancel:          Joi.boolean(),
+  requireReason:        Joi.boolean(),
+  allowAttachment:      Joi.boolean(),
+  // Approval & Notifications
+  emailOnApplication:   Joi.boolean(),
+  notifyOnDecision:     Joi.boolean(),
+  // Leave Balance & Accrual
+  balanceCalculation:   Joi.string().valid(...BALANCE_CALCULATIONS),
+  // Other Settings
+  excludeHolidays:      Joi.boolean(),
+  excludeWeeklyOff:     Joi.boolean(),
+  allowNegativeBalance: Joi.boolean(),
+  minAdvanceNotice:     days(0, 366),    // days of notice needed before a leave starts
 };
 
 // ── Working Hours tab ───────────────────────────────────────────────────────────────────────────────────────
@@ -86,6 +109,12 @@ const DEFAULTS = {
     type: 'fixed', start: '09:30', end: '18:30', inFrom: '08:00', inTo: '11:00', outFrom: '16:00', outTo: '20:00', maxWorkHours: 12,
     days: Object.fromEntries(DAY_KEYS.map((d, i) => [d, dayDefault(i < 5)])),   // Mon–Fri work
   },
+  leave_general: {
+    allowApply: true, allowCancel: true, requireReason: false, allowAttachment: false,
+    emailOnApplication: true, notifyOnDecision: true,
+    balanceCalculation: 'CALENDAR_YEAR',
+    excludeHolidays: true, excludeWeeklyOff: true, allowNegativeBalance: false, minAdvanceNotice: 1,
+  },
   general: {
     mobileApp: true, faceRecognition: true, manualCheckin: true, geofencing: true,
     geoMode: 'latlong', location: '', latitude: 12.971598, longitude: 77.594566, radius: 100, radiusUnit: 'Meters',
@@ -93,12 +122,12 @@ const DEFAULTS = {
     lateGraceEnabled: true, lateGraceMinutes: 10, earlyToleranceEnabled: true, earlyToleranceMinutes: 10,
     overtimeEnabled: true, overtimeMinHours: 2,
     halfDayEnabled: true, halfDayHours: 4,
-    regularizeEnabled: true, requestWindowDays: 7, pastDateLimitDays: 30,
+    regularizeEnabled: true, monthlyRequestLimit: 5,
     allowWeeklyOffWork: true,
   },
 };
 
-const SECTION_FIELDS = { general, hours: workingHours };
+const SECTION_FIELDS = { general, hours: workingHours, leave_general: leaveGeneral };
 
 // GET /api/attendance-settings/:section
 exports.settings_get = Joi.object({ ...zodu_branch, section });

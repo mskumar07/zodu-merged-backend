@@ -438,9 +438,9 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/employee_code_unique_per_br
 apply "$ATTENDANCE_DB" attendance-service/migrations/file_service_file_ids.sql
 # Leave + holidays (tbl_leave_types / tbl_leave_requests / tbl_holidays, default leave types per
 # branch, tbl_attendance.leave_request_id).
-apply "$ATTENDANCE_DB" attendance-service/migrations/leave_management.sql
+apply "$ATTENDANCE_DB" attendance-service/migrations/leave_management_04122026.sql
 # Leave Settings → Leave Types: paid / carry forward / encashment / applicability / effective-from
-# columns on tbl_leave_types (needs leave_management.sql first).
+# columns on tbl_leave_types (needs leave_management_04122026.sql first).
 apply "$ATTENDANCE_DB" attendance-service/migrations/leave_types_settings.sql
 # Parameters: the global table behind dropdown values (tbl_parameters), seeded with the accrual frequencies.
 apply "$ATTENDANCE_DB" attendance-service/migrations/parameters.sql
@@ -455,7 +455,7 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/shift_templates.sql
 # Leave → Holidays: 'Restricted Holiday' type and applicable_to / department_ids on tbl_holidays.
 apply "$ATTENDANCE_DB" attendance-service/migrations/holidays_settings.sql
 # Team dashboard (GET /api/attendance/dashboard/team): covering index on tbl_attendance, partial index on
-# active employees, partial index on Pending leave requests (needs leave_management.sql first).
+# active employees, partial index on Pending leave requests (needs leave_management_04122026.sql first).
 apply "$ATTENDANCE_DB" attendance-service/migrations/team_dashboard_indexes.sql
 # fn_purge_branch / fn_purge_company for the leave tables, tbl_leave_policies and tbl_shift_templates (was
 # leave_shift_purge_functions.sql; renamed so it runs once more with the leave policies added). REPLACES the
@@ -476,6 +476,11 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/shift_rotations_purge_funct
 apply "$ATTENDANCE_DB" attendance-service/migrations/drop_leave_policies.sql
 # Attendance → Regularize: tbl_attendance_regularizations + purge functions that include it (REPLACES the previous ones; keep it last).
 apply "$ATTENDANCE_DB" attendance-service/migrations/regularizations.sql
+# Monthly Request Limit: index on (employee_id, applied_at) for tbl_attendance_regularizations.
+apply "$ATTENDANCE_DB" attendance-service/migrations/regularizations_monthly_limit_index.sql
+# Leave balances: tbl_leave_balances (stored used / pending / carried-in per employee, leave type and period) and
+# fn_leave_accrued (days earned so far). Needs leave_management_04122026.sql and leave_type_rules.sql.
+apply "$ATTENDANCE_DB" attendance-service/migrations/leave_balances.sql
 
 # Older rows were written before PUBLIC_FILE_BASE_URL existed, so they carry
 # whatever origin the code defaulted to at the time (myzodu.com, zodu.in, ...).

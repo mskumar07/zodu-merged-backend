@@ -1,4 +1,5 @@
 const db = require('../database/connection');
+const { inTransaction } = require('../database/transaction');
 const { EMPLOYEES_CTE } = require('../utils/sql');
 const { rosterJson } = require('../clients/employee-directory');
 
@@ -16,28 +17,53 @@ const COLUMNS = `
   TO_CHAR(r.applied_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY, HH12:MI AM') AS applied_on`;
 
 /**
- * Save a request, in one statement. `date` is a day and `check_in` / `check_out` are "HH:mm" in India time.
- * Returns null when the day already has both punches (nothing to regularize). A second Pending request for the
- * same day raises 23505 (uq_regularization_one_pending); a check-out not after the check-in raises 23514.
+ * Save a request if the employee still has requests left this month (India time; the month a request is RAISED
+ * in is the one it counts against). `monthly_limit` is the branch's Monthly Request Limit.
+ *
+ * One transaction, two statements:
+ *  1. a per-employee advisory lock, so two requests from the same employee are counted one after the other (without
+ *     it both could read "4 of 5" and both insert). It is held until COMMIT and never blocks anyone else;
+ *  2. ONE statement that counts (index idx_regularizations_employee_applied: a few rows) and inserts. It runs after the
+ *     lock, so its snapshot already includes the request the other caller just committed.
+ *
+ * Returns { id, used }: `id` is the new request, or null when nothing was saved, and `used` is the count this month
+ * before this request, so the caller can tell "limit reached" (used >= limit) from "day already complete".
+ * A second Pending request for the same day raises 23505 (uq_regularization_one_pending); a check-out not after
+ * the check-in raises 23514.
  */
-exports.insert = async ({ zodu_id, branch_id, employee_id, date, check_in, check_out, remarks }) => {
-  const { rows } = await db.query(
-    `INSERT INTO tbl_attendance_regularizations
-        (zodu_id, branch_id, employee_id, attendance_date, check_in_time, check_out_time, remarks)
-     SELECT $1, $2, $3::uuid, $4::date,
-            (($4::date + $5::time) AT TIME ZONE 'Asia/Kolkata'),
-            CASE WHEN $6::text IS NULL THEN NULL ELSE (($4::date + $6::time) AT TIME ZONE 'Asia/Kolkata') END,
-            $7
-     WHERE NOT EXISTS (
-       SELECT 1 FROM tbl_attendance a
-       WHERE a.employee_id = $3::uuid AND a.attendance_date = $4::date
-         AND a.check_in_time IS NOT NULL AND a.check_out_time IS NOT NULL
-     )
-     RETURNING regularization_id`,
-    [zodu_id, branch_id, employee_id, date, check_in, check_out, remarks]
-  );
-  return rows[0]?.regularization_id ?? null;
-};
+exports.insert = ({ zodu_id, branch_id, employee_id, date, check_in, check_out, remarks, monthly_limit }) =>
+  inTransaction(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`regularize:${employee_id}`]);
+    const { rows } = await client.query(
+      `WITH month AS (
+         SELECT date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') AS s
+       ), used AS (
+         SELECT COUNT(*)::int AS n
+         FROM tbl_attendance_regularizations r, month m
+         WHERE r.employee_id = $3::uuid
+           AND r.applied_at >= m.s AT TIME ZONE 'Asia/Kolkata'
+           AND r.applied_at <  (m.s + INTERVAL '1 month') AT TIME ZONE 'Asia/Kolkata'
+       ), ins AS (
+         INSERT INTO tbl_attendance_regularizations
+             (zodu_id, branch_id, employee_id, attendance_date, check_in_time, check_out_time, remarks)
+         SELECT $1, $2, $3::uuid, $4::date,
+                (($4::date + $5::time) AT TIME ZONE 'Asia/Kolkata'),
+                CASE WHEN $6::text IS NULL THEN NULL ELSE (($4::date + $6::time) AT TIME ZONE 'Asia/Kolkata') END,
+                $7
+         FROM used
+         WHERE used.n < $8::int
+           AND NOT EXISTS (
+             SELECT 1 FROM tbl_attendance a
+             WHERE a.employee_id = $3::uuid AND a.attendance_date = $4::date
+               AND a.check_in_time IS NOT NULL AND a.check_out_time IS NOT NULL
+           )
+         RETURNING regularization_id
+       )
+       SELECT (SELECT regularization_id FROM ins) AS id, (SELECT n FROM used) AS used`,
+      [zodu_id, branch_id, employee_id, date, check_in, check_out, remarks, monthly_limit]
+    );
+    return { id: rows[0].id, used: rows[0].used };
+  });
 
 /** One request by id (the row just saved), formatted. */
 exports.findById = async ({ regularization_id }) => {

@@ -74,7 +74,9 @@ describe('schema', () => {
     expect(ok(missing).error).toBeDefined();
     expect(ok({ ...GENERAL, surprise: 1 }).error).toBeDefined();
     expect(ok({ ...GENERAL, latitude: 91 }).error).toBeDefined();
-    expect(ok({ ...GENERAL, requestWindowDays: 0 }).error).toBeDefined();
+    expect(ok({ ...GENERAL, monthlyRequestLimit: 0 }).error).toBeDefined();
+    expect(ok({ ...GENERAL, monthlyRequestLimit: 32 }).error).toBeDefined();
+    expect(ok({ ...GENERAL, requestWindowDays: 7 }).error).toBeDefined();   // retired setting
   });
   test('only known tabs are accepted', () => {
     expect(schema.settings_get.validate({ ...T, section: 'general' }).error).toBeUndefined();
@@ -128,5 +130,42 @@ describe('working hours', () => {
     expect(bad((h) => { delete h.days.sun; })).toBeDefined();
     expect(bad((h) => { h.surprise = 1; })).toBeDefined();
     expect(bad((h) => { h.type = 'weird'; })).toBeDefined();
+  });
+});
+
+describe('leave_general section (Leave Settings > General)', () => {
+  const LEAVE = { ...schema.DEFAULTS.leave_general };
+  const okLeave = (settings, section = 'leave_general') => schema.settings_save.validate({ ...T, section, version: 0, settings });
+
+  test('a branch that never saved gets the leave defaults at version 0', async () => {
+    repo.find.mockResolvedValueOnce(null);
+    const { data } = await service.read(T, 'leave_general');
+    expect(repo.find).toHaveBeenCalledWith(expect.objectContaining({ section: 'leave_general' }));
+    expect(data).toEqual({ settings: LEAVE, version: 0 });
+  });
+
+  test('keys of another tab never leak into it', async () => {
+    repo.find.mockResolvedValueOnce({ settings: { allowApply: false, lateGraceMinutes: 30 }, version: 2 });
+    const { data } = await service.read(T, 'leave_general');
+    expect(data.settings.allowApply).toBe(false);
+    expect(data.settings).not.toHaveProperty('lateGraceMinutes');
+  });
+
+  test('the full set passes; a missing key, unknown key, bad code or out-of-range notice is refused', () => {
+    expect(okLeave(LEAVE).error).toBeUndefined();
+    const { allowApply, ...missing } = LEAVE;   // eslint-disable-line no-unused-vars
+    expect(okLeave(missing).error).toBeDefined();
+    expect(okLeave({ ...LEAVE, surprise: 1 }).error).toBeDefined();
+    expect(okLeave({ ...LEAVE, balanceCalculation: 'Calendar Year' }).error).toBeDefined();
+    expect(okLeave({ ...LEAVE, minAdvanceNotice: -1 }).error).toBeDefined();
+    expect(okLeave({ ...LEAVE, minAdvanceNotice: 367 }).error).toBeDefined();
+    expect(okLeave({ ...LEAVE, minAdvanceNotice: 1.5 }).error).toBeDefined();
+    expect(okLeave(LEAVE, 'general').error).toBeDefined();   // leave values are not valid for the attendance tab
+  });
+
+  test('saves with its own message', async () => {
+    repo.save.mockResolvedValueOnce({ settings: LEAVE, version: 1 });
+    const res = await service.save({ ...T, section: 'leave_general', settings: LEAVE, version: 0, userId: 'u1' });
+    expect(res.message).toBe('Leave settings saved.');
   });
 });

@@ -1,4 +1,6 @@
 const repo = require('../repository/leave-type-repo');
+const balanceRepo = require('../repository/leave-balance-repo');
+const { logger } = require('../utils/logger');
 const parameters = require('../repository/parameter-repo');
 const { httpError } = require('../utils/http-error');
 const { istToday } = require('../utils/ist');
@@ -89,6 +91,10 @@ exports.update = async ({ zodu_id, branch_id, leave_type_id, ...change }) => {
   try {
     const saved = await repo.update(row);
     if (!saved) throw notFound();          // deleted by someone else in between
+    // The open balances follow the edited yearly days / accrual frequency now. If this fails the type is saved all the
+    // same and the daily job brings the balances in line, so it is logged, not thrown.
+    await balanceRepo.syncLeaveType({ zodu_id, branch_id, leave_type_id, from: istToday() })
+      .catch((err) => logger.error({ err, leave_type_id }, '[leave-types] balance sync failed'));
     return { success: true, data: saved };
   } catch (err) {
     throw translate(err, row.code);

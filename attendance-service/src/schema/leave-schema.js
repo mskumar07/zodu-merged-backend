@@ -45,7 +45,7 @@ exports.leave_apply = Joi.object({
   leave_type_id: Joi.string().guid().required(),
   from_date:     calendar_date.required(),
   to_date:       calendar_date.required(),
-  reason:        Joi.string().trim().min(1).max(200).required(),
+  reason:        Joi.string().trim().max(200).allow('').default(''),   // required or not: Leave Settings > Require reason
 });
 
 // PUT /api/leave/:leave_request_id/cancel

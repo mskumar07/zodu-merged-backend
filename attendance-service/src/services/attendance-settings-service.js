@@ -1,4 +1,6 @@
 const repo = require('../repository/attendance-settings-repo');
+const balanceRepo = require('../repository/leave-balance-repo');
+const { istToday } = require('../utils/ist');
 const { DEFAULTS } = require('../schema/attendance-settings-schema');
 const { httpError } = require('../utils/http-error');
 
@@ -16,8 +18,18 @@ const pending = new Map();   // key → Promise: concurrent misses share one que
 
 const keyOf = ({ zodu_id, branch_id }, section) => `${zodu_id}|${branch_id}|${section}`;
 
-/** What the branch has saved on top of the defaults (a branch that never saved gets the defaults, version 0). */
-const shape = (section, row) => ({ settings: { ...DEFAULTS[section], ...(row?.settings ?? {}) }, version: row?.version ?? 0 });
+/**
+ * What the branch has saved on top of the defaults (a branch that never saved gets the defaults, version 0).
+ * Only keys the section still has are kept: a retired setting in an old row (say requestWindowDays) is dropped, so the
+ * screen never sends it back (the save refuses unknown keys), and a new setting gets its default.
+ */
+const shape = (section, row) => {
+  const defaults = DEFAULTS[section];
+  const saved = row?.settings ?? {};
+  const settings = {};
+  for (const k of Object.keys(defaults)) settings[k] = saved[k] ?? defaults[k];
+  return { settings, version: row?.version ?? 0 };
+};
 
 const remember = (key, value) => {
   if (cache.size >= MAX_CACHED && !cache.has(key)) cache.delete(cache.keys().next().value);
@@ -77,13 +89,22 @@ function check(section, s) {
 
 exports.save = async ({ zodu_id, branch_id, section, settings, version, userId }) => {
   check(section, settings);
+  // Leave Balance Calculation decides every balance period: read the old one first, to tell if it changed.
+  const before = section === 'leave_general'
+    ? (await repo.find({ zodu_id, branch_id, section }))?.settings?.balanceCalculation ?? DEFAULTS.leave_general.balanceCalculation
+    : undefined;
   const row = await repo.save({ zodu_id, branch_id, section, settings, version, updated_by: userId });
   // Someone else saved since this screen loaded: nothing was written.
   if (!row) throw httpError(409, 'These settings were changed by someone else. Reload to see the latest, then save again.');
 
+  // The open balance rows were made for the old periods: drop them, they are made again (from the requests) on the next read.
+  if (section === 'leave_general' && before !== undefined && before !== settings.balanceCalculation) {
+    await balanceRepo.discardOpen({ zodu_id, branch_id, from: istToday() });
+  }
+
   const value = shape(section, row);
   remember(keyOf({ zodu_id, branch_id }, section), value);
-  return { success: true, message: 'Attendance settings saved.', data: value };
+  return { success: true, message: section === 'leave_general' ? 'Leave settings saved.' : 'Attendance settings saved.', data: value };
 };
 
 /** Test helper: forget every cached copy. */

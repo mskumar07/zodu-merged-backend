@@ -1,6 +1,7 @@
 const repo = require('../repository/regularize-repo');
 const { httpError } = require('../utils/http-error');
 const { istToday } = require('../utils/ist');
+const settingsService = require('./attendance-settings-service');
 
 // Attendance regularize requests. An employee asks for a missed check-in / check-out to be fixed; the request
 // goes to their reporting manager (the company Admin can approve any); nobody approves their own.
@@ -20,17 +21,24 @@ exports.create = async ({ zodu_id, branch_id, employee, attendance_date, check_i
   const check_out = check_out_time || null;
   if (check_out && check_out <= check_in_time) throw httpError(400, 'The check-out time must be after the check-in time');
 
-  let id;
+  // The branch's rules (Settings > Attendance Settings > General): switched on, and how many a month. In-memory (cached).
+  const { settings } = await settingsService.cached({ zodu_id, branch_id }, 'general');
+  if (!settings.regularizeEnabled) throw httpError(403, 'Attendance regularization is turned off for this branch');
+  const limit = settings.monthlyRequestLimit;
+
+  let saved;
   try {
-    id = await repo.insert({
+    saved = await repo.insert({
       zodu_id, branch_id, employee_id: employee.employee_id,
-      date: attendance_date, check_in: check_in_time, check_out, remarks: remarks || null,
+      date: attendance_date, check_in: check_in_time, check_out, remarks: remarks || null, monthly_limit: limit,
     });
   } catch (err) {
     if (err.code === PG.UNIQUE_VIOLATION) throw httpError(409, 'You already have a pending request for this day');
     if (err.code === PG.CHECK_VIOLATION) throw httpError(400, 'The check-out time must be after the check-in time');
     throw err;
   }
+  const { id, used } = saved;
+  if (!id && used >= limit) throw httpError(400, `You have used all ${limit} regularization requests for this month`);
   if (!id) throw httpError(409, 'Attendance for this day is already complete (check-in and check-out are recorded)');
   return { success: true, message: 'Regularize request sent to your reporting manager', data: await repo.findById({ regularization_id: id }) };
 };
