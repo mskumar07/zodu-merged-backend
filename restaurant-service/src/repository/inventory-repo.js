@@ -152,13 +152,21 @@ exports.getStockHistoryRepo = async ({
 
   // ✅ 2. Get Ledger History (ONLY if exists) — filtered by the optional date
   // window (to_date is inclusive of its whole day) and paginated.
+  //
+  // event_at is the DOCUMENT's date (order / purchase / return date, which can be
+  // back-dated), stamped on the ledger row by DB triggers — see
+  // migrations/stock_ledger_event_at.sql. Cancels/edits keep their real write time.
+  // Filtering and sorting on the stored column lets idx_stock_ledger_item_event serve
+  // the page straight off the index, so cost stays flat as an item's history grows.
   const filters = ['l.item_uuid = $1', 'l.zodu_id = $2', 'l.branch_id = $3'];
   const params  = [item_uuid, zodu_id, branch_id];
-  if (from_date) { params.push(from_date); filters.push(`l.created_at >= $${params.length}::date`); }
-  if (to_date)   { params.push(to_date);   filters.push(`l.created_at <  ($${params.length}::date + 1)`); }
+  if (from_date) { params.push(from_date); filters.push(`l.event_at >= $${params.length}::date`); }
+  if (to_date)   { params.push(to_date);   filters.push(`l.event_at <  ($${params.length}::date + 1)`); }
   const where  = filters.join(' AND ');
   const offset = (page - 1) * limit;
 
+  // The page of ledger rows is cut FIRST (inner query, index-ordered, LIMIT), and
+  // only those <= `limit` rows are joined for the display reference id.
   const historyQuery = `
     SELECT
       l.ledger_id,
@@ -194,7 +202,7 @@ exports.getStockHistoryRepo = async ({
       l.stock_after,
       l.notes,
 
-      TO_CHAR(l.created_at, 'DD Mon YYYY, HH12:MI AM') AS created_at,
+      TO_CHAR(COALESCE(l.event_at, l.created_at), 'DD Mon YYYY, HH12:MI AM') AS created_at,
 
       CASE
         WHEN l.qty_change > 0 THEN 'IN'
@@ -213,7 +221,13 @@ exports.getStockHistoryRepo = async ({
         ELSE INITCAP(REPLACE(l.transaction_type, '_', ' '))
       END AS label
 
-    FROM tbl_stock_ledger l
+    FROM (
+      SELECT l.*
+      FROM tbl_stock_ledger l
+      WHERE ${where}
+      ORDER BY l.event_at DESC, l.ledger_id DESC
+      LIMIT $${params.length + 1} OFFSET $${params.length + 2}
+    ) l
     LEFT JOIN tbl_purchase p
       ON p.id = l.reference_id
       AND l.transaction_type IN ('purchase', 'purchase_item_added', 'purchase_item_qty_updated', 'purchase_item_removed', 'purchase_cancel')
@@ -226,10 +240,7 @@ exports.getStockHistoryRepo = async ({
       AND o.branch_id = l.branch_id
       AND l.transaction_type IN ('sale', 'sale_cancel', 'quotation_converted_to_sale')
 
-    WHERE ${where}
-
-    ORDER BY l.created_at DESC, l.ledger_id DESC
-    LIMIT $${params.length + 1} OFFSET $${params.length + 2};
+    ORDER BY l.event_at DESC, l.ledger_id DESC;
   `;
   const [historyResult, countResult] = await Promise.all([
     conn.query(historyQuery, [...params, limit, offset]),
