@@ -71,7 +71,7 @@ router.post("/upload/multiple", upload.array("files", 20), async (req, res) => {
 
 
 
-router.post("/api/add/orders", async (req, res) => {
+router.post("/api/add/orders", owned.billItems, async (req, res) => {
   try {
     const { errors, input } = await RequestValidator(schema.order_create, req.body);
     if (errors) {
@@ -92,7 +92,7 @@ router.post("/api/add/orders", async (req, res) => {
 });
 
 
-router.put("/api/update/orders", owned.inBody("sale_uuid", "tbl_sales", "sale_uuid"), async (req, res) => {
+router.put("/api/update/orders", owned.inBody("sale_uuid", "tbl_sales", "sale_uuid"), owned.billItems, async (req, res) => {
   try {
     const { errors, input } = await RequestValidator(schema.order_update, req.body);
 
