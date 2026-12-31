@@ -96,7 +96,7 @@ case "$ENV" in
     CHECKLIST_DB=checklist-service
     CHECKLIST_V2_DB=checklist_v2_service
     EMPLOYEE_DB=employee_service
-    ATTENDANCE_DB=attendance-service
+    ATTENDANCE_DB=""   # skipped until employee_service is copied into attendance_service; then set it to attendance_service
     PAYROLL_DB=payroll-service
     ADMIN_DB=admin_service
     FILE_DB=file_service
@@ -134,6 +134,7 @@ record_applied() {  # record_applied <db> <path>
 }
 
 apply() {  # apply <db> <path-relative-to-repo-root>
+  [ -n "$1" ] || return 0   # app not deployed in this environment
   ensure_tracking_table "$1"
 
   if already_applied "$1" "$2"; then

@@ -2,6 +2,8 @@ const express = require("express");
 const RequestValidator = require("../utils/requestValidator.js")
 const schema = require("../schema/retail-schema.js");
 const service = require("../services/retail-service.js");
+const menuImport = require("../services/menu-import-service");
+const { tenantOf } = require("../security/request");
 const branchService = require("../services/branch-service.js");
 const multer = require("multer")
 const security = require("../security");
@@ -10,6 +12,8 @@ const owned = require("../security/owned");
 const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
+// Excel menu sheets are read here, not stored; the gateway accepts up to 26MB.
+const sheetUpload = multer({ limits: { fileSize: 25 * 1024 * 1024 } });
 const files = require("../utils/file-client");
 const attachments = require("../utils/attachments");
 
@@ -70,6 +74,21 @@ router.post("/upload/multiple", upload.array("files", 20), async (req, res) => {
 });
 
 
+
+// Bulk menu upload: an .xlsx file in the "file" field (services/menu-import-service.js).
+router.post("/api/products/upload-excel", sheetUpload.single("file"), security.tenantBody, async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "No file uploaded" });
+    }
+
+    const result = await menuImport.importMenuItems(req.file.buffer, tenantOf(req));
+    return res.status(result.success ? 200 : 400).json(result);
+  } catch (err) {
+    console.error("[POST /api/products/upload-excel]", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
 
 router.post("/api/add/orders", owned.billItems, async (req, res) => {
   try {

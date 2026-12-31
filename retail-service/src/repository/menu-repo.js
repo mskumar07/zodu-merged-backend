@@ -95,6 +95,79 @@ exports.createMenuItem = async (client, data) => {
 };
 
 /**
+ * Insert many menu items with their stock in three statements (Excel import).
+ * Call inside a transaction. Rows are typed by the tables themselves
+ * (json_populate_recordset). Returns how many items were inserted.
+ */
+exports.createMenuItemsBulk = async (client, items) => {
+  const price = (v) => (v != null ? round(v) : null);
+  const data = items.map((i) => ({
+    ...i,
+    mrp: price(i.mrp),
+    sell_price: price(i.sell_price),
+    purchase_price: price(i.purchase_price),
+    sku: i.sku || null,
+    barcode: i.barcode || null,
+    hsn_code: i.hsn_code || null,
+    item_img: i.item_img || null,
+    description: (i.description ?? i.item_description) || null,
+  }));
+
+  const columns = `item_id, zodu_id, branch_id, item_type, item_name, category_id, unit,
+    mrp, sell_price, purchase_price, gst_type, tax_incl_type, sku, barcode, hsn_code,
+    item_img, status, description`;
+  const { rows } = await client.query(
+    `INSERT INTO tbl_menu_items (${columns})
+     SELECT ${columns} FROM json_populate_recordset(NULL::tbl_menu_items, $1)
+     RETURNING *`,
+    [JSON.stringify(data)]
+  );
+
+  // item_id is unique within one import (checked by the caller).
+  const byId = new Map(data.map((i) => [i.item_id, i]));
+  const stock = rows.map((row) => {
+    const source = byId.get(row.item_id);
+    const qty = Number(source.opening_stock ?? 0);
+    return {
+      item_uuid: row.item_uuid,
+      item_id: row.item_id,
+      zodu_id: row.zodu_id,
+      branch_id: row.branch_id,
+      item_name: row.item_name,
+      available_qty: qty,
+      reorder_level: source.reorder_level ?? 0,
+      transaction_type: "opening_stock",
+      qty_change: qty,
+      stock_before: 0,
+      stock_after: qty,
+      notes: "Opening stock",
+    };
+  });
+
+  const inventory = "item_uuid, item_id, zodu_id, branch_id, item_name, available_qty, reorder_level";
+  await client.query(
+    `INSERT INTO tbl_inventory (${inventory})
+     SELECT ${inventory} FROM json_populate_recordset(NULL::tbl_inventory, $1)
+     ON CONFLICT (item_uuid) DO NOTHING`,
+    [JSON.stringify(stock)]
+  );
+
+  const ledger = `item_uuid, item_id, zodu_id, branch_id, item_name, transaction_type,
+    qty_change, stock_before, stock_after, notes`;
+  const opened = stock.filter((s) => s.qty_change > 0);
+  if (opened.length) {
+    await client.query(
+      `INSERT INTO tbl_stock_ledger (${ledger})
+       SELECT ${ledger} FROM json_populate_recordset(NULL::tbl_stock_ledger, $1)`,
+      [JSON.stringify(opened)]
+    );
+  }
+
+  rows.forEach((row) => attachments.claimImage(row, { field: "item_img", idField: "item_uuid" }));
+  return rows.length;
+};
+
+/**
  * Partially update an existing menu item by item_uuid.
  * Only columns present in `data` are updated.
  */
