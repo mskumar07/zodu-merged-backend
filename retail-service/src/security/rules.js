@@ -53,6 +53,7 @@ module.exports = [
   { method: 'GET', path: /^\/api\/menu\/(inventory|stock)(\/|$)/, perm: 'inventory:read' },
   { method: 'POST', path: '/api/menu/inventory/adjust', perm: 'inventory:edit' },
   { method: 'POST', path: '/api/menu/add/menu_item', perm: 'menu:create' },
+  { method: 'POST', path: '/api/products/upload-excel', perm: 'menu:create' },   // bulk add
   { method: 'PUT', path: '/api/menu/edit/menu_item', perm: 'menu:edit' },
   { method: 'PUT', path: '/api/menu/status', perm: 'menu:edit' },
   { method: 'DELETE', path: '/api/menu/remove/menu_item', perm: 'menu:delete' },
