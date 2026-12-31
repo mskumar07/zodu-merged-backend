@@ -855,7 +855,7 @@ exports.listSubscriptionsPaged = async ({ page = 1, limit = 20, status = '' }) =
 
   params.push(Number(limit), offset);
   const { rows } = await conn.query(
-    `SELECT s.zodu_id, s.branch_id, b.business_name, b.mail_id, b.mobile_no,
+    `SELECT s.zodu_id, s.branch_id, b.business_name, b.mail_id, br.branch_mobile_no as mobile_no, br.branch_mail_id as branch_mail_id,
             s.plan_code,
             TO_CHAR(s.trial_start_date,  'DD Mon YYYY') AS trial_start_date,
             TO_CHAR(s.trial_end_date,  'DD Mon YYYY') AS trial_end_date,

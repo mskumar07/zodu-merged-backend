@@ -43,4 +43,30 @@ const inBody = (field, table, column, opts) => {
   };
 };
 
-module.exports = { param, inPath, inBody };
+// A bill may only name items of its own company and branch: the stock updates
+// behind it go by item_uuid alone.
+const billItems = async (req, res, next) => {
+  try {
+    // Anything that isn't a uuid is left to the route's validation.
+    const ids = (Array.isArray(req.body?.items) ? req.body.items : [])
+      .map((line) => line?.item_uuid)
+      .filter((id) => typeof id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
+    if (!ids.length) return next();
+    const { zoduId, branchId } = req.tenant;
+    const { rows } = await conn.query(
+      `SELECT item_uuid FROM tbl_menu_items
+        WHERE item_uuid = ANY($1::uuid[]) AND NOT (zodu_id = $2 AND branch_id = $3) LIMIT 1`,
+      [ids, zoduId, branchId],
+    );
+    if (!rows.length) return next();
+    const line = req.body.items.find((l) => String(l?.item_uuid).toLowerCase() === String(rows[0].item_uuid).toLowerCase());
+    return res.status(404).json({
+      success: false,
+      message: `Item ${line?.item_name || line?.item_id || ''} does not belong to this branch. Remove it from the bill, log out and log in again.`,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+module.exports = { param, inPath, inBody, billItems };

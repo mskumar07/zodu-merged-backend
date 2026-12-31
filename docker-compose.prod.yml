@@ -93,7 +93,7 @@ services:
       PORT: 3002
       DB_HOSTNAME: 72.60.206.59
       DB_PORT: 5433
-      DB_NAME: employee-service
+      DB_NAME: employee_service
       AUTH_SERVICE_URL: http://auth-service:3000
       PAYROLL_SERVICE_URL: http://payroll-service:3003
       FACE_SERVICE_URL: http://face-service:8000

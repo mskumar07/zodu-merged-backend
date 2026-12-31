@@ -96,7 +96,7 @@ case "$ENV" in
     CHECKLIST_DB=checklist-service
     CHECKLIST_V2_DB=checklist_v2_service
     EMPLOYEE_DB=employee_service
-    ATTENDANCE_DB=attendance-service
+    ATTENDANCE_DB=""   # skipped until employee_service is copied into attendance_service; then set it to attendance_service
     PAYROLL_DB=payroll-service
     ADMIN_DB=admin_service
     FILE_DB=file_service
@@ -134,6 +134,7 @@ record_applied() {  # record_applied <db> <path>
 }
 
 apply() {  # apply <db> <path-relative-to-repo-root>
+  [ -n "$1" ] || return 0   # app not deployed in this environment
   ensure_tracking_table "$1"
 
   if already_applied "$1" "$2"; then
@@ -418,6 +419,14 @@ apply "$RESTAURANT_DB" restaurant-service/migrations/purchase_return.sql
 # unique per company + branch.
 apply "$RETAIL_DB"     retail-service/migrations/return_ids_from_document.sql
 apply "$RESTAURANT_DB" restaurant-service/migrations/return_ids_from_document.sql
+
+# retail + restaurant — stock history shows the document's own date (invoice / purchase /
+# return date) instead of when the ledger row was written: tbl_stock_ledger.event_at, kept
+# up to date by triggers, plus its indexes and a batched backfill. Uses CREATE INDEX
+# CONCURRENTLY and a COMMITting procedure, so run_sql must NOT use --single-transaction.
+# Must be applied BEFORE the new images serve traffic (the history query reads event_at).
+apply "$RETAIL_DB"     retail-service/migrations/stock_ledger_event_at.sql
+apply "$RESTAURANT_DB" restaurant-service/migrations/stock_ledger_event_at.sql
 # restaurant-service — drops tbl_kot_list's FK to tbl_tmp_orders. createKOT
 # now also runs for Takeaway/Delivery orders, which never get a tbl_tmp_orders
 # row (they write straight to tbl_orders), so the FK 500s on every such insert.

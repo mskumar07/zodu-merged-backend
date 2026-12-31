@@ -18,3 +18,11 @@ print-bridge/dist
 # Python caches
 __pycache__/
 .pytest_cache/
+
+# Server IPs and database passwords: kept on this machine only, never committed
+/docker-compose.prod.yml
+/docker-compose.uat.yml
+/scripts/apply-migrations.sh
+/docs/file-service/minio-setup.md
+/docs/security/README.md
+/docker-compose.server.yml
