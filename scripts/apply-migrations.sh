@@ -230,6 +230,9 @@ apply "$AUTH_DB" auth-service/migrations/user_roles_user_zodu_branch_unique.sql
 apply "$RETAIL_DB"     retail-service/migrations/item_description.sql
 apply "$RESTAURANT_DB" restaurant-service/migrations/item_description.sql
 
+# retail-service — menu items: Sellable / Raw material column; item_type becomes P = Product, S = Service.
+apply "$RETAIL_DB"     retail-service/migrations/menu_item_inventory_type.sql
+
 # restaurant-service — KOT counters, printers, per-counter tickets and print log.
 # The order endpoints write tickets after every send, so this must land first.
 apply "$RESTAURANT_DB" restaurant-service/migrations/kot_counters_printers.sql

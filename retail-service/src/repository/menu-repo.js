@@ -56,7 +56,7 @@ exports.createMenuItem = async (client, data) => {
         gst_type,       tax_incl_type,
         sku,            barcode,        hsn_code,
         item_img,       status,
-        description
+        description,    inventory
      ) VALUES (
         $1,$2,$3,
         $4,$5,
@@ -65,7 +65,7 @@ exports.createMenuItem = async (client, data) => {
         $11,$12,
         $13,$14,$15,
         $16,$17,
-        $18
+        $18,$19
      )
      RETURNING *`,
     [
@@ -87,6 +87,7 @@ exports.createMenuItem = async (client, data) => {
       data.item_img       || null,
       data.status         ?? "active",
       (data.description ?? data.item_description) || null,
+      data.inventory      || "S",
     ]
   );
 
@@ -111,11 +112,12 @@ exports.createMenuItemsBulk = async (client, items) => {
     hsn_code: i.hsn_code || null,
     item_img: i.item_img || null,
     description: (i.description ?? i.item_description) || null,
+    inventory: i.inventory || "S",
   }));
 
   const columns = `item_id, zodu_id, branch_id, item_type, item_name, category_id, unit,
     mrp, sell_price, purchase_price, gst_type, tax_incl_type, sku, barcode, hsn_code,
-    item_img, status, description`;
+    item_img, status, description, inventory`;
   const { rows } = await client.query(
     `INSERT INTO tbl_menu_items (${columns})
      SELECT ${columns} FROM json_populate_recordset(NULL::tbl_menu_items, $1)
@@ -180,7 +182,7 @@ exports.updateMenuItem = async (client, item_uuid, data) => {
 
   const ALLOWED_FIELDS = [
     "item_id",
-    "item_name", "description", "item_type", "category_id", "unit",
+    "item_name", "description", "item_type", "inventory", "category_id", "unit",
     "mrp", "sell_price", "purchase_price",
     "gst_type", "tax_incl_type",
     "sku", "barcode", "hsn_code",
@@ -269,7 +271,7 @@ exports.getMenuItemByUuid = async (client, item_uuid) => {
  * Paginated list with optional search + filters.
  * Returns { rows, total } — router builds the pagination envelope.
  */
-exports.getMenuItems = async (client, { zodu_id, branch_id, search, category_ids, item_type, status, page, limit }) => {
+exports.getMenuItems = async (client, { zodu_id, branch_id, search, category_ids, item_type, inventory, status, page, limit }) => {
   const conditions = ["m.zodu_id = $1", "m.branch_id = $2"];
   const values     = [zodu_id, branch_id];
   let   idx        = 3;
@@ -288,6 +290,11 @@ exports.getMenuItems = async (client, { zodu_id, branch_id, search, category_ids
   if (item_type) {
     conditions.push(`m.item_type = $${idx++}`);
     values.push(item_type);
+  }
+
+  if (inventory) {
+    conditions.push(`m.inventory = $${idx++}`);
+    values.push(inventory);
   }
  
   // if (status) {

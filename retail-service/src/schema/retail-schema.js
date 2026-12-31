@@ -834,7 +834,10 @@ const createSchema = Joi.object({
   zodu_id:        Joi.string().required(),
   branch_id:      Joi.string().required(),
   item_id:        Joi.string().max(100).required(),
+  // P = Product, S = Service.
   item_type:      Joi.string().valid("product", "service", "S", "P").required(),
+  // S = Sellable, R = Raw material.
+  inventory:      Joi.string().valid("S", "R").default("S"),
   item_name:      Joi.string().trim().max(255).required(),
   description:    Joi.string().max(1000).allow(null, "").default(null),
   item_description: Joi.string().max(1000).allow(null, ""),
@@ -860,6 +863,7 @@ const editSchema = Joi.object({
   description:    Joi.string().max(1000).allow(null, ""),
   item_description: Joi.string().max(1000).allow(null, ""),
   item_type:      Joi.string().valid("product", "service", "S", "P"),
+  inventory:      Joi.string().valid("S", "R"),
   category_id:    Joi.number().integer().allow(null),
   unit:           Joi.number().integer().allow(null),
   mrp:            Joi.number().min(0).allow(null),
