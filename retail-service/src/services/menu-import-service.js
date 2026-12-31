@@ -12,7 +12,7 @@ const BATCH_SIZE = 2000;
 const MAX_ERRORS = 50;
 
 const NUMBERS = ["category_id", "unit", "mrp", "sell_price", "purchase_price", "gst_type", "opening_stock", "reorder_level"];
-const TEXTS = ["item_id", "item_name", "item_type", "description", "item_description", "sku", "barcode", "hsn_code", "item_img"];
+const TEXTS = ["item_id", "item_name", "item_type", "inventory", "description", "item_description", "sku", "barcode", "hsn_code", "item_img"];
 
 const blank = (v) => v === undefined || v === null || String(v).trim() === "";
 
@@ -34,7 +34,8 @@ function toItem(row, tenant) {
   }
 
   if (!item.item_img && !blank(row.img_url)) item.item_img = String(row.img_url).trim();
-  item.item_type = item.item_type || "S";
+  item.item_type = item.item_type || "P"; // Product
+  if (item.inventory) item.inventory = item.inventory.toUpperCase();
   item.tax_incl_type = ["true", "yes", "1", "inclusive"].includes(String(row.tax_incl_type ?? "").trim().toLowerCase());
 
   return item;

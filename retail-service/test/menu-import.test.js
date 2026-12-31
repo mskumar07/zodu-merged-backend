@@ -27,7 +27,7 @@ beforeEach(() => {
 
 // The columns of the shop's sheet.
 const row = (over = {}) => ({
-  item_id: 'K06431', zodu_id: 'Z001', branch_id: 'B1', item_type: 'S', item_name: 'KIT BRAKE SHOE',
+  item_id: 'K06431', zodu_id: 'Z001', branch_id: 'B1', item_type: 'P', item_name: 'KIT BRAKE SHOE',
   category_id: 324, sku: '', barcode: '', hsn_code: 87141090, unit: 79, mrp: '1,300.00', sell_price: 290,
   purchase_price: 290, gst_type: 2, tax_incl_type: 'Inclusive', img_url: '', available_qty: 50, reorder_level: 5,
   ...over,
