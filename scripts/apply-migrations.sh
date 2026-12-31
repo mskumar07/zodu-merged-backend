@@ -490,6 +490,8 @@ apply "$ATTENDANCE_DB" attendance-service/migrations/regularizations_monthly_lim
 # Leave balances: tbl_leave_balances (stored used / pending / carried-in per employee, leave type and period) and
 # fn_leave_accrued (days earned so far). Needs leave_management_04122026.sql and leave_type_rules.sql.
 apply "$ATTENDANCE_DB" attendance-service/migrations/leave_balances.sql
+# Where the phone was at each check-in / check-out: check_in/out_latitude + _longitude on tbl_attendance.
+apply "$ATTENDANCE_DB" attendance-service/migrations/attendance_punch_location.sql
 
 # Older rows were written before PUBLIC_FILE_BASE_URL existed, so they carry
 # whatever origin the code defaulted to at the time (myzodu.com, zodu.in, ...).

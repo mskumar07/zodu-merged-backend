@@ -114,13 +114,15 @@ exports.attendance_punch = Joi.object({
 // ── FACE  POST /api/attendance/face/self · POST /api/attendance/face (multipart fields) ──
 // Self: no employee_id, the employee always comes from the token; [expect] is the punch the
 // employee tapped, so a scan never does the other one. Kiosk: whoever is in the photo.
+// Both take the phone's position (`latitude` + `longitude`, multipart text fields), sent when the branch has
+// Geofencing on: self is judged by the geofence; the kiosk's is only stored with the punch.
 exports.attendance_face_self = Joi.object({
   ...zodu_branch,
   expect: Joi.string().valid('in', 'out').required(),
   ...where,
 }).and('latitude', 'longitude');
 
-exports.attendance_face = Joi.object({ ...zodu_branch });
+exports.attendance_face = Joi.object({ ...zodu_branch, ...where }).and('latitude', 'longitude');
 
 // ── ONE EMPLOYEE'S DAY  PUT /api/attendance/employee/:employee_id ─────────────
 // The "Edit Attendance" dialog's save. Times are "HH:mm" (24h, IST), the form's own values.
