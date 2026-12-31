@@ -227,12 +227,13 @@ router.post('/face/self', faceUpload.single('image'), security.tenantBody, async
   }
 });
 
-// POST /api/attendance/face         multipart: image (JPG / PNG)
+// POST /api/attendance/face         multipart: image (JPG / PNG) + optional { latitude, longitude }
 // Branch kiosk (attendance:create): checks in whoever is in the photo, or out if already in.
 // The manager running it is recorded as marked_by, from the token, not the body.
 router.post('/face', faceUpload.single('image'), security.tenantBody, async (req, res) => {
   try {
-    const { errors, input } = await RequestValidator(schema.attendance_face, { ...tenantOf(req) });
+    const { latitude, longitude } = req.body || {};
+    const { errors, input } = await RequestValidator(schema.attendance_face, { latitude, longitude, ...tenantOf(req) });
     if (errors) return res.status(400).json({ success: false, errors });
     if (!req.file) return res.status(400).json({ success: false, error: 'A JPG or PNG photo is required' });
 

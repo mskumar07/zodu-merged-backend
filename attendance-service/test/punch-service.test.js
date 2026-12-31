@@ -102,6 +102,20 @@ describe('check-in', () => {
   });
 });
 
+describe('where the punch was made', () => {
+  test('a check-in stores the position it was judged by', async () => {
+    saveSettings({ general: { geofencing: true, latitude: 12.971598, longitude: 77.594566, radius: 100 } });
+    await service.checkIn({ ...fresh(), employee, method: 'mobile_manual', latitude: 12.972, longitude: 77.594566 });
+    expect(repo.checkIn).toHaveBeenCalledWith(expect.objectContaining({ latitude: 12.972, longitude: 77.594566 }));
+  });
+
+  test('with no position sent (web, geofencing off), it is stored as null, never 0', async () => {
+    neverSaved();
+    await service.checkIn({ ...fresh(), employee });
+    expect(repo.checkIn).toHaveBeenCalledWith(expect.objectContaining({ latitude: null, longitude: null }));
+  });
+});
+
 describe('check-out', () => {
   const open = (over = {}) => ({ status: 'Present', check_in_time: new Date('2026-12-02T10:00:00+05:30'), check_out_time: null, is_late: true, ...over });
 
@@ -121,6 +135,7 @@ describe('check-out', () => {
     const res = await service.checkOut({ ...fresh(), employee });
     expect(repo.checkOut).toHaveBeenCalledWith({
       employee_id: 'E1', method: 'web', worked_minutes: 240, is_early_out: true, early_out_minutes: 270, overtime_minutes: 0, day_result: 'half',
+      latitude: null, longitude: null,
     });
     expect(res.data.status).toBe('Present');
   });
@@ -138,6 +153,13 @@ describe('check-out', () => {
     repo.findPunchState.mockResolvedValue(open());
     await expect(service.checkOut({ ...fresh(), employee })).rejects.toMatchObject({ status: 403 });
     expect(repo.checkOut).not.toHaveBeenCalled();
+  });
+
+  test('stores where the phone was with the check-out', async () => {
+    saveSettings({ general: { geofencing: true, latitude: 12.971598, longitude: 77.594566, radius: 100 } });
+    repo.findPunchState.mockResolvedValue(open());
+    await service.checkOut({ ...fresh(), employee, method: 'mobile_manual', latitude: 12.972, longitude: 77.594566 });
+    expect(repo.checkOut).toHaveBeenCalledWith(expect.objectContaining({ method: 'mobile_manual', latitude: 12.972, longitude: 77.594566 }));
   });
 
   test('another tap closed it first: 409', async () => {

@@ -242,6 +242,8 @@ const isHoliday = (tenant, date) => holidays.get(`${tenant.zodu_id}|${tenant.bra
 
 const loadSettings = (tenant) => Promise.all([settingsService.cached(tenant, 'general'), settingsService.cached(tenant, 'hours')]);
 const pointOf = ({ latitude, longitude }) => (latitude == null || longitude == null ? null : { lat: latitude, lng: longitude });
+/** Where the phone was, as the repository stores it with the punch (null when no position was sent). */
+const storedPoint = (point) => ({ latitude: point?.lat ?? null, longitude: point?.lng ?? null });
 
 /** The facts the rules judge a punch by. A holiday is only looked up when some setting is saved. */
 async function punchContext(tenant, general, hours, { method, latitude, longitude }, clock) {
@@ -264,6 +266,7 @@ async function runCheckIn({ zodu_id, branch_id, employee_id, employee_name, mark
   return repo.checkIn({
     zodu_id, branch_id, employee_id, employee_name, marked_by, marked_by_name, method,
     ...rules.lateness(ctx), general_version: general.version, hours_version: hours.version,
+    ...storedPoint(ctx.point),
   });
 }
 
@@ -280,7 +283,7 @@ async function runCheckOut({ zodu_id, branch_id, employee_id, method, latitude, 
   const refusal = rules.evaluate(rules.CHECK_OUT, ctx);
   if (refusal) refuse(refusal);
 
-  return repo.checkOut({ employee_id, method, ...rules.checkOutResult({ ...ctx, punch, nowMs: now.getTime() }) });
+  return repo.checkOut({ employee_id, method, ...rules.checkOutResult({ ...ctx, punch, nowMs: now.getTime() }), ...storedPoint(ctx.point) });
 }
 
 // The day as the screens show it, plus what the settings decided (the mobile app can show "Late by 12 min").
@@ -350,8 +353,10 @@ exports.faceSelf = async ({ zodu_id, branch_id, employee, expect, file, latitude
 /**
  * Branch kiosk: identifies whoever is in the photo among the branch's registered staff and
  * checks them in, or out if they are already in. [marker] is the manager running the kiosk.
+ * [latitude] / [longitude]: where the kiosk phone is, stored with the punch. A kiosk is a device punch
+ * ('device_face'), so the geofence does not judge it; the position is a record of where it was made.
  */
-exports.faceKiosk = async ({ zodu_id, branch_id, marker, file }) => {
+exports.faceKiosk = async ({ zodu_id, branch_id, marker, file, latitude, longitude }) => {
   const match = await faceClient.identifyFace({ zodu_id, branch_id, file });
   const name = match.employee_name;
   const today = await repo.findTodayPunch({ employee_id: match.employee_id });
@@ -365,6 +370,7 @@ exports.faceKiosk = async ({ zodu_id, branch_id, marker, file }) => {
       marked_by: marker?.employee_id,
       marked_by_name: marker?.name,
       method: 'device_face',
+      latitude, longitude,
     });
     // Lost a race with another scan / tap: it is already in.
     if (!row) throw new PunchError(409, `${name} has already checked in today.`);
@@ -374,7 +380,7 @@ exports.faceKiosk = async ({ zodu_id, branch_id, marker, file }) => {
   if (today.seconds_since_in < MIN_PUNCH_GAP_S) {
     throw new PunchError(409, `${name} already checked in at ${timeIst(today.check_in_iso)}.`);
   }
-  const row = await runCheckOut({ zodu_id, branch_id, employee_id: match.employee_id, method: 'device_face' });
+  const row = await runCheckOut({ zodu_id, branch_id, employee_id: match.employee_id, method: 'device_face', latitude, longitude });
   if (!row) throw new PunchError(409, `${name} has already checked out today.`);
   return facePunchResult('out', match);
 };

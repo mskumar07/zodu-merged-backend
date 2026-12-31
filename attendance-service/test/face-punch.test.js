@@ -72,6 +72,25 @@ describe('self', () => {
       .rejects.toMatchObject({ status: 400, message: 'You have not checked in today' });
   });
 
+  test('the phone position is judged by the geofence and stored, in and out', async () => {
+    settingsService.cached.mockImplementation(async (_t, section) => (section === 'general'
+      ? { settings: { mobileApp: true, faceRecognition: true, geofencing: true, geoMode: 'latlong', latitude: 12.971598, longitude: 77.594566, radius: 100, radiusUnit: 'Meters' }, version: 2 }
+      : { settings: {}, version: 0 }));
+    repo.checkIn.mockResolvedValue(ROW);
+    repo.checkOut.mockResolvedValue(ROW);
+    repo.findTodayPunch.mockResolvedValue(punchState());
+
+    await expect(service.faceSelf({ ...tenant, employee, expect: 'in', file: photo, latitude: 12.98, longitude: 77.594566 }))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(service.faceSelf({ ...tenant, employee, expect: 'in', file: photo })).rejects.toMatchObject({ status: 400 });
+    expect(repo.checkIn).not.toHaveBeenCalled();
+
+    await service.faceSelf({ ...tenant, employee, expect: 'in', file: photo, latitude: 12.972, longitude: 77.594566 });
+    expect(repo.checkIn).toHaveBeenCalledWith(expect.objectContaining({ method: 'mobile_face', latitude: 12.972, longitude: 77.594566 }));
+    await service.faceSelf({ ...tenant, employee, expect: 'out', file: photo, latitude: 12.9721, longitude: 77.5946 });
+    expect(repo.checkOut).toHaveBeenCalledWith(expect.objectContaining({ method: 'mobile_face', latitude: 12.9721, longitude: 77.5946 }));
+  });
+
   test('a face that does not match never punches', async () => {
     faceClient.identifyFace.mockRejectedValue(Object.assign(new Error('Face does not match.'), { status: 422 }));
     await expect(service.faceSelf({ ...tenant, employee, expect: 'in', file: photo })).rejects.toMatchObject({ status: 422 });
@@ -118,6 +137,17 @@ describe('kiosk', () => {
     await expect(service.faceKiosk({ ...tenant, marker, file: photo }))
       .rejects.toMatchObject({ status: 409, message: 'Asha already checked in at 09:02 AM.' });
     expect(repo.checkOut).not.toHaveBeenCalled();
+  });
+
+  test('stores where the kiosk phone was, without judging it by the geofence', async () => {
+    settingsService.cached.mockImplementation(async (_t, section) => (section === 'general'
+      ? { settings: { mobileApp: true, deviceFaceRecognition: true, geofencing: true, geoMode: 'latlong', latitude: 12.971598, longitude: 77.594566, radius: 100, radiusUnit: 'Meters' }, version: 2 }
+      : { settings: {}, version: 0 }));
+    repo.findTodayPunch.mockResolvedValueOnce(null).mockResolvedValue(punchState());
+    repo.checkIn.mockResolvedValue(ROW);
+    // 1.5 km away: still recorded, a kiosk is a device punch.
+    await service.faceKiosk({ ...tenant, marker, file: photo, latitude: 12.985, longitude: 77.594566 });
+    expect(repo.checkIn).toHaveBeenCalledWith(expect.objectContaining({ method: 'device_face', latitude: 12.985, longitude: 77.594566 }));
   });
 
   test('already in and out → 409', async () => {

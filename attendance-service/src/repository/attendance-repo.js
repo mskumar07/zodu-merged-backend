@@ -303,17 +303,20 @@ const PUNCH_COLUMNS = `${DAY_COLUMNS}, ${PUNCH_RESULT_COLUMNS}`;
  * [marked_by] / [marked_by_name] default to the employee (self check-in); the face kiosk
  * passes the manager running it. [method], [is_late] / [late_minutes] and the settings versions are
  * what Attendance Settings decided about this punch (the service worked them out); they are stored with it.
+ * [latitude] / [longitude]: where the phone was (migrations/attendance_punch_location.sql), or null.
  */
 exports.checkIn = async ({
   zodu_id, branch_id, employee_id, employee_name, marked_by, marked_by_name,
   method = null, is_late = false, late_minutes = 0, general_version = null, hours_version = null,
+  latitude = null, longitude = null,
 }) => {
   const { rows } = await db.query(
     `INSERT INTO tbl_attendance (
        zodu_id, branch_id, employee_id, attendance_date, status,
        check_in_time, marked_by, marked_by_name,
-       check_in_method, is_late, late_minutes, general_settings_version, hours_settings_version
-     ) VALUES ($1, $2, $3, ${IST_TODAY}, 'Present', NOW(), $4, $5, $6, $7, $8, $9, $10)
+       check_in_method, is_late, late_minutes, general_settings_version, hours_settings_version,
+       check_in_latitude, check_in_longitude
+     ) VALUES ($1, $2, $3, ${IST_TODAY}, 'Present', NOW(), $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (employee_id, attendance_date) DO UPDATE SET
        status         = 'Present',
        check_in_time  = NOW(),
@@ -325,6 +328,10 @@ exports.checkIn = async ({
        late_minutes    = EXCLUDED.late_minutes,
        general_settings_version = EXCLUDED.general_settings_version,
        hours_settings_version   = EXCLUDED.hours_settings_version,
+       check_in_latitude   = EXCLUDED.check_in_latitude,
+       check_in_longitude  = EXCLUDED.check_in_longitude,
+       check_out_latitude  = NULL,
+       check_out_longitude = NULL,
        check_out_method  = NULL,
        is_early_out      = FALSE,
        early_out_minutes = 0,
@@ -335,7 +342,7 @@ exports.checkIn = async ({
      WHERE tbl_attendance.check_in_time IS NULL
      RETURNING ${PUNCH_COLUMNS}`,
     [zodu_id, branch_id, employee_id, marked_by || employee_id, marked_by_name || employee_name,
-      method, is_late, late_minutes, general_version, hours_version]
+      method, is_late, late_minutes, general_version, hours_version, latitude, longitude]
   );
   return rows[0] || null;
 };
@@ -370,19 +377,22 @@ exports.findTodayPunch = async ({ employee_id }) => {
 
 /**
  * Today's check-out. Returns the row, or null if there is no open check-in to close. The results are what
- * Attendance Settings decided about the day (the service worked them out); they are stored with the check-out.
+ * Attendance Settings decided about the day (the service worked them out); they are stored with the check-out,
+ * as is where the phone was ([latitude] / [longitude], or null).
  */
 exports.checkOut = async ({
   employee_id, method = null, worked_minutes = null, is_early_out = false, early_out_minutes = 0, overtime_minutes = 0, day_result = null,
+  latitude = null, longitude = null,
 }) => {
   const { rows } = await db.query(
     `UPDATE tbl_attendance
         SET check_out_time = NOW(), check_out_method = $2, worked_minutes = $3, is_early_out = $4,
-            early_out_minutes = $5, overtime_minutes = $6, day_result = $7, updated_at = NOW()
+            early_out_minutes = $5, overtime_minutes = $6, day_result = $7,
+            check_out_latitude = $8, check_out_longitude = $9, updated_at = NOW()
       WHERE employee_id = $1 AND attendance_date = ${IST_TODAY}
         AND status = 'Present' AND check_in_time IS NOT NULL AND check_out_time IS NULL
       RETURNING ${PUNCH_COLUMNS}`,
-    [employee_id, method, worked_minutes, is_early_out, early_out_minutes, overtime_minutes, day_result]
+    [employee_id, method, worked_minutes, is_early_out, early_out_minutes, overtime_minutes, day_result, latitude, longitude]
   );
   return rows[0] || null;
 };
