@@ -314,13 +314,26 @@ exports.getMenuItems = async (client, { zodu_id, branch_id, search, category_ids
   
   const total = parseInt(countResult.rows[0].count, 10);
  
+  // An item whose code or barcode IS the search text comes before the partial
+  // matches: barcode scanners read only the first page, and a short code such
+  // as "K10" can be contained in many others.
+  const pageValues = [...values, limit, offset];
+  let   exactFirst = "";
+  if (search) {
+    pageValues.push(String(search).trim());
+    const exact = `LOWER($${pageValues.length}::text)`;
+    exactFirst = `CASE WHEN LOWER(TRIM(m.item_id::text)) = ${exact}
+                         OR LOWER(TRIM(m.barcode)) = ${exact}
+                       THEN 0 ELSE 1 END, `;
+  }
+
   // Paginated rows with joined lookup data
   const { rows } = await client.query(
     `SELECT ${ITEM_SELECT}
      ${where}
-     ORDER BY m.item_id ASC
+     ORDER BY ${exactFirst}m.item_id ASC
      LIMIT $${idx} OFFSET $${idx + 1}`,
-    [...values, limit, offset]
+    pageValues
   );
 
   return { rows: withDescription(rows), total };
